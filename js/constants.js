@@ -34,6 +34,12 @@ const EXIT_SUCCESS = 0;
 const EXIT_FAILURE = 1;
 const EXIT_SYNTAX_ERROR = 2;       // shell-level syntax error (e.g. an unterminated quote)
 const EXIT_COMMAND_NOT_FOUND = 127;
+
+// Largest field width or precision `printf` accepts (e.g. the 12 in
+// "%12s"). A typo like "%999999999d" would otherwise try to build a
+// string hundreds of megabytes long.
+const PRINTF_MAX_WIDTH = 4096;
+
 // Most results one line's brace expansion may produce. Each "{a,b}" group
 // multiplies the number of results, so a short line can ask for millions
 // (`echo {a,b}{a,b}{a,b}...`); past this limit the line is rejected with
