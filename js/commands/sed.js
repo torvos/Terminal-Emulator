@@ -114,10 +114,11 @@ registerCommand("sed", {
             const replacement = substitute[3];
             const flags = substitute[4];
 
-            let regex;
+            const regexFlags = flags?.includes("g") ? "g" : "";
 
+            // Check the expression is valid before doing anything with it
             try {
-                regex = new RegExp(pattern, flags?.includes("g") ? "g" : "");
+                new RegExp(pattern, regexFlags);
             } catch {
                 return {
                     stdout: "",
@@ -127,13 +128,28 @@ registerCommand("sed", {
             }
 
             // Apply the substitution to every line, unless a line-number
-            // address restricts it to just one specific line
-            lines = lines.map((line, index) => {
-                if (address !== null && address !== index + 1) {
-                    return line;
+            // address restricts it to just one specific line. This goes
+            // through regexReplaceLines() (js/terminal/core.js) rather
+            // than calling replace() here, so that an expression that
+            // would take forever is stopped instead of freezing the page.
+            try {
+                lines = await terminal.regexReplaceLines({
+                    lines,
+                    pattern,
+                    flags: regexFlags,
+                    replacement,
+                    address
+                });
+            } catch (err) {
+                if (err instanceof TerminalInterrupt) {
+                    throw err; // Ctrl+C - not an error to report
                 }
-                return line.replace(regex, replacement);
-            });
+                return {
+                    stdout: "",
+                    stderr: `sed: ${err.message}`,
+                    exitCode: EXIT_FAILURE
+                };
+            }
 
         }
 

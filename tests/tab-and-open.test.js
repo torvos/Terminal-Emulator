@@ -33,17 +33,29 @@ function withEditor(content, fn) {
 }
 // Runs fn with a fixed list of "links on screen" and records what `open`
 // asks the browser to open, without opening anything.
-async function withLinks(links, fn) {
+//
+// `open` only opens something right after a key press, which it learns
+// from the browser (navigator.userActivation). A test run has no real
+// key presses, and whether the browser reports one varies, so the
+// answer is fixed here: `keyPressed` true unless a test says otherwise.
+async function withLinks(links, fn, { keyPressed = true } = {}) {
     const originalList = terminal.listLinks;
     const originalOpen = terminal.openLink;
+    const originalActivation = Object.getOwnPropertyDescriptor(navigator, "userActivation");
     const opened = [];
     terminal.listLinks = () => links;
     terminal.openLink = (href, newTab) => { opened.push({ href, newTab }); };
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: keyPressed } });
     try {
         await fn(opened);
     } finally {
         terminal.listLinks = originalList;
         terminal.openLink = originalOpen;
+        if (originalActivation) {
+            Object.defineProperty(navigator, "userActivation", originalActivation);
+        } else {
+            delete navigator.userActivation;
+        }
     }
     return opened;
 }
@@ -179,25 +191,14 @@ test("anything that is not an http(s) or email address is refused", async () => 
 });
 
 test("it refuses to open anything when no key press led to it", async () => {
-    const hadNavigator = typeof navigator !== "undefined";
-    const original = hadNavigator ? Object.getOwnPropertyDescriptor(navigator, "userActivation") : undefined;
-    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } });
-    try {
-        await withLinks(SCREEN_LINKS, async (opened) => {
-            const r = await run("open 2");
-            assertEqual(r.exitCode, 1);
-            assertIncludes(r.stdout, "right after you press Enter");
-            assertEqual(opened.length, 0);
-            // listing is still allowed - it opens nothing
-            assertEqual((await run("open")).exitCode, 0);
-        });
-    } finally {
-        if (original) {
-            Object.defineProperty(navigator, "userActivation", original);
-        } else {
-            delete navigator.userActivation;
-        }
-    }
+    await withLinks(SCREEN_LINKS, async (opened) => {
+        const r = await run("open 2");
+        assertEqual(r.exitCode, 1);
+        assertIncludes(r.stdout, "right after you press Enter");
+        assertEqual(opened.length, 0);
+        // listing is still allowed - it opens nothing
+        assertEqual((await run("open")).exitCode, 0);
+    }, { keyPressed: false });
 });
 
 test("open is a real command: listed by help, has a manual page, completes with Tab", async () => {

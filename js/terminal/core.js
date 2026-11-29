@@ -72,7 +72,7 @@ class TerminalEngine {
         this.cwd = HOME;                  // current working directory
         this.lastExpansionEmpty = false;  // set by parser when a glob/expansion matched nothing
         this.lastExitCode = EXIT_SUCCESS; // exit status of the last executed command
-        this.sessionStart = Date.now();
+        this.sessionStart = Date.now();   // when this page/tab session began (used by `neofetch`'s Uptime)
 
         // True from the moment Enter starts a command until that command
         // has completely finished. While it is set, typing is ignored and
@@ -84,7 +84,7 @@ class TerminalEngine {
         this.interruptRequested = false;
         // Cancel functions for delays currently being waited on, so an
         // interrupt can end them immediately instead of waiting them out.
-        this._pendingDelays = new Set();   // when this page/tab session began (used by `neofetch`'s Uptime)
+        this._pendingDelays = new Set();
 
         // Wire up keyboard/DOM event listeners (defined in js/terminal/input.js)
         this.bindEvents();

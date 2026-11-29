@@ -34,6 +34,12 @@ const EXIT_SUCCESS = 0;
 const EXIT_FAILURE = 1;
 const EXIT_SYNTAX_ERROR = 2;       // shell-level syntax error (e.g. an unterminated quote)
 const EXIT_COMMAND_NOT_FOUND = 127;
+// How long a regular expression typed by the user (in `sed`) may run
+// before it is stopped. Ordinary expressions finish in well under a
+// millisecond per line; one that takes this long has hit a pattern/input
+// combination that would otherwise run for minutes or years. See
+// regexReplaceLines() in js/terminal/core.js.
+const REGEX_TIMEOUT_MS = 2000;
 
 // Largest field width or precision `printf` accepts (e.g. the 12 in
 // "%12s"). A typo like "%999999999d" would otherwise try to build a
