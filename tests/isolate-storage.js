@@ -25,4 +25,23 @@
         writable: true,
         configurable: true,
     });
+
+    // The app also keeps a per-tab copy of its shell state in
+    // sessionStorage. That is already separate for every tab, so the
+    // real page is never at risk from it - but swapping it out too means
+    // a reload of this test page starts clean rather than from whatever
+    // the previous test run left behind.
+    const inMemorySession = {};
+    Object.defineProperty(window, "sessionStorage", {
+        value: {
+            getItem(key) {
+                return Object.prototype.hasOwnProperty.call(inMemorySession, key) ? inMemorySession[key] : null;
+            },
+            setItem(key, value) { inMemorySession[key] = String(value); },
+            removeItem(key) { delete inMemorySession[key]; },
+            clear() { for (const key of Object.keys(inMemorySession)) delete inMemorySession[key]; },
+        },
+        writable: true,
+        configurable: true,
+    });
 })();

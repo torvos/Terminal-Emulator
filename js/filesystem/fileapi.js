@@ -869,6 +869,100 @@
             }
         },
 
+        /**
+         * Like restore(), for swapping in a filesystem saved by ANOTHER
+         * TAB while this one is running: if the saved data is valid it
+         * replaces the current tree, but if it is not, the current tree
+         * is left exactly as it is (restore() would fall back to the
+         * defaults, which here would throw away a perfectly good tree).
+         * @param {string} json - JSON previously produced by serialize().
+         * @returns {boolean} true if the tree was replaced.
+         */
+        replaceIfValid(json) {
+            let parsed;
+            try {
+                parsed = JSON.parse(json);
+            } catch (e) {
+                return false;
+            }
+            if (!isValidFileSystemTree(parsed)) {
+                return false;
+            }
+            FileSystem = parsed;
+            bareChildren(FileSystem[ROOT]);
+            return true;
+        },
+
+        /**
+         * Reports whether the home directory has been wiped out:
+         *   "missing" - the home directory (or a directory above it) is
+         *               gone, or has been replaced by something that
+         *               isn't a directory
+         *   "emptied" - it exists, but every one of the visible starter
+         *               files that ship in it (resume.md, readme.md,
+         *               contact.md) has been deleted
+         *   "ok"      - anything else, including a home with just one or
+         *               two of those files removed
+         * @returns {"ok"|"missing"|"emptied"}
+         */
+        homeState() {
+            const parts = HOME.split(ROOT).filter(Boolean);
+            let live = FileSystem[ROOT];
+            let seed = JSON.parse(DEFAULT_FILESYSTEM_JSON)[ROOT];
+            for (const part of parts) {
+                live = live.children ? live.children[part] : undefined;
+                seed = seed && seed.children ? seed.children[part] : undefined;
+                if (!live || live.type !== "dir") {
+                    return "missing";
+                }
+            }
+            const starters = Object.keys(seed?.children ?? {})
+                .filter(name => !seed.children[name].hidden);
+            if (starters.length > 0 && starters.every(name => !live.children[name])) {
+                return "emptied";
+            }
+            return "ok";
+        },
+
+        /**
+         * Puts the home directory back: recreates any missing directory
+         * on the way to it, then restores every starter file that ships
+         * in it and is currently missing, from the original seed. Never
+         * replaces or changes anything that still exists there.
+         * @returns {string[]} Full paths of everything that was restored.
+         */
+        repairHome() {
+            const restored = [];
+            const parts = HOME.split(ROOT).filter(Boolean);
+            let live = FileSystem[ROOT];
+            let seed = JSON.parse(DEFAULT_FILESYSTEM_JSON)[ROOT];
+            let path = "";
+            for (const part of parts) {
+                seed = seed.children[part];
+                path += ROOT + part;
+                const existing = live.children[part];
+                if (!existing || existing.type !== "dir") {
+                    // Recreate just this directory (with the seed's owner
+                    // and permissions); what belongs inside is added below.
+                    const directory = structuredClone({ ...seed, children: {} });
+                    live.children[part] = bareChildren(directory);
+                    live.modified = Date.now();
+                    restored.push(path);
+                }
+                live = live.children[part];
+            }
+            for (const name of Object.keys(seed.children)) {
+                if (!live.children[name]) {
+                    live.children[name] = bareChildren(structuredClone(seed.children[name]));
+                    restored.push(`${path}${ROOT}${name}`);
+                }
+            }
+            if (restored.length > 0) {
+                live.modified = Date.now();
+            }
+            return restored;
+        },
+
         // Discards all changes and restores the original seed filesystem (used by `reset`).
         resetToDefault() {
             FileSystem = JSON.parse(DEFAULT_FILESYSTEM_JSON);

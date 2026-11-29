@@ -152,6 +152,10 @@ class TerminalEngine {
     async init() {
         this.inputMode = INPUT_NORMAL;
 
+        // The built-in defaults, before anything saved is layered on top.
+        const defaultEnv = { ...this.env };
+        const defaultAliases = { ...this.aliases };
+
         // Attempt to restore previous session settings (history, cwd, env, aliases)
         const savedSettings = this.readStorage(STORAGE_KEY_SETTINGS);
         let settingsWereCorrupted = false;
@@ -201,6 +205,23 @@ class TerminalEngine {
             }
         }
 
+        // This tab's own shell state, if it has one (it does after a
+        // reload; a new tab doesn't). It takes over from the shared copy
+        // loaded above for everything that belongs to one terminal
+        // window - where it is, what was typed, its variables and
+        // aliases - so two tabs never overwrite each other's. What
+        // describes the shared filesystem (seedSync) and the "has the
+        // boot animation played" flag stay as loaded from the shared copy.
+        const tabSession = this.readTabSession();
+        if (tabSession) {
+            this.history = tabSession.history;
+            this.historyIndex = tabSession.historyIndex;
+            this.cwd = tabSession.cwd;
+            this.env = { ...defaultEnv, ...tabSession.env };
+            this.aliases = { ...defaultAliases, ...tabSession.aliases };
+            this.hasbooted = Math.max(this.hasbooted, tabSession.hasbooted);
+        }
+
         // Attempt to restore the saved virtual filesystem
         const savedFileSystem = this.readStorage(STORAGE_KEY_FILESYSTEM);
         let filesystemWasCorrupted = false;
@@ -220,8 +241,17 @@ class TerminalEngine {
         // (missing/outdated files are (re)written from the current seed
         // content whenever their seedVersion moves forward, even if the
         // user had edited or deleted them; everything else is untouched).
+        //
+        // First, though: if the home directory was wiped out on an
+        // earlier visit, put it back (see repairHomeIfWiped()). Seed
+        // reconciliation can't add files to a directory that isn't there.
+        const homeRestoredMessage = this.repairHomeIfWiped({ announce: false });
         const { seedSync, changes: seedChanges } = FileSystemAPI.reconcileSeed(this.seedSync);
         this.seedSync = seedSync;
+
+        // From here on, hear about changes other tabs make to the shared
+        // filesystem (see onStorageEvent()).
+        window.addEventListener("storage", (event) => this.onStorageEvent(event));
 
         // The saved working directory has to still exist as a directory in
         // the filesystem that was actually restored (the two are saved
@@ -239,6 +269,9 @@ class TerminalEngine {
         }
         if (filesystemWasCorrupted) {
             await this.write(`[WARN] Saved filesystem was corrupted, restored defaults..[FAIL]`, {color: COLOR_WARNING});
+        }
+        if (homeRestoredMessage) {
+            await this.write(`[INFO] ${homeRestoredMessage}`, {color: COLOR_STDOUT});
         }
         for (const change of seedChanges) {
             const verb = change.action === "added" ? "added" : "updated";
@@ -350,6 +383,154 @@ class TerminalEngine {
         } catch (err) {
             return null;
         }
+    }
+
+    /**
+     * Reads this tab's own saved shell state (see STORAGE_KEY_TAB_SESSION
+     * in constants.js) and checks it the same way the shared settings
+     * are checked.
+     * @returns {Object|null} The sanitized settings (see
+     *   sanitizeSettings()), or null if this tab has none - a new tab, a
+     *   browser without per-tab storage, or unreadable data.
+     */
+    readTabSession() {
+        let raw;
+        try {
+            raw = sessionStorage.getItem(STORAGE_KEY_TAB_SESSION);
+        } catch (err) {
+            return null;
+        }
+        if (!raw) {
+            return null;
+        }
+        let parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch (err) {
+            return null;
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            return null;
+        }
+        return this.sanitizeSettings(parsed);
+    }
+
+    /**
+     * Called when ANOTHER tab changes this site's localStorage (the
+     * browser's "storage" event - it never fires in the tab that made
+     * the change). Only the shared filesystem matters here: when another
+     * tab saves it, this tab loads that version, so a file created in
+     * one terminal window shows up in the others, like windows on the
+     * same computer.
+     *
+     * If a command is running in this tab right now, the update waits
+     * until it finishes (see finishCommand()), so the filesystem doesn't
+     * change underneath it half-way through.
+     * @param {StorageEvent} event
+     */
+    onStorageEvent(event) {
+        // key is null when the other tab cleared everything at once
+        if (event.key !== STORAGE_KEY_FILESYSTEM && event.key !== null) {
+            return;
+        }
+        if (this.busy) {
+            this._fsSyncPending = true;
+            return;
+        }
+        this.syncFilesystemFromStorage();
+    }
+
+    /**
+     * Replaces this tab's filesystem with the one currently saved in
+     * localStorage (i.e. the version another tab just saved).
+     *
+     * This tab never has unsaved filesystem changes of its own when this
+     * runs - every command saves as it finishes - so nothing is lost by
+     * taking the other tab's version whole.
+     * @returns {boolean} true if the filesystem was replaced.
+     */
+    syncFilesystemFromStorage() {
+        const saved = this.readStorage(STORAGE_KEY_FILESYSTEM);
+        if (saved === null) {
+            // Another tab ran `reset`: the shared filesystem is back to
+            // its defaults, so this one is too.
+            FileSystemAPI.resetToDefault();
+        } else if (!FileSystemAPI.replaceIfValid(saved)) {
+            return false; // unreadable - keep what we have
+        }
+        // /bin and /dev are built by the app, not saved by hand
+        createVirtualBin();
+        createVirtualDev();
+        this.fsDirty = false;
+
+        // A file open in the editor: point the editor at that file in
+        // the new tree (saveEditor() copes if it has been deleted).
+        if (this.editor.active) {
+            const node = this.fs.get(this.editor.path, ROOT);
+            if (node) {
+                this.editor.node = node;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Housekeeping after a command has finished, before the session is
+     * saved: applies a filesystem update from another tab that arrived
+     * while the command was running, and repairs a wiped home directory.
+     * Called from handleEnter() in input.js.
+     */
+    finishCommand() {
+        if (this._fsSyncPending) {
+            this._fsSyncPending = false;
+            // If the command that just ran changed files itself, this
+            // tab's version is the newer one and is about to be saved,
+            // so it wins. (Two tabs changing files at the very same
+            // moment is the one case where one of the changes is lost.)
+            if (!this.fsDirty) {
+                this.syncFilesystemFromStorage();
+            }
+        }
+        this.repairHomeIfWiped();
+    }
+
+    /**
+     * If the home directory has been wiped out - deleted outright
+     * (`rm -rf ~`, `rm -rf /home`) or emptied of all its starter files -
+     * puts it back and says so, with a suitably unimpressed message.
+     * Deleting just one or two files is left alone; that is tidying up,
+     * not a wipe.
+     *
+     * The site's whole point is in that directory (`resume`, `about` and
+     * `contact` all read files from it), and before this existed one
+     * `rm -rf ~` left them broken until the visitor thought to type
+     * `reset`.
+     *
+     * @param {Object} [options]
+     * @param {boolean} [options.announce=true] - Print the message. init()
+     *   passes false and prints the returned message itself, so that it
+     *   appears with the other boot notices.
+     * @returns {string|null} The message, or null if nothing needed repair.
+     */
+    repairHomeIfWiped({ announce = true } = {}) {
+        if (this.fs.homeState() === "ok") {
+            return null;
+        }
+        this.fs.repairHome();
+        this.fsDirty = true;
+
+        // If the wipe took the current directory with it, go home.
+        if (!this.fs.isDirectory(this.cwd, ROOT)) {
+            this.cwd = HOME;
+            this.env.PWD = HOME;
+        }
+
+        const message = HOME_RESTORED_MESSAGES[Math.floor(Math.random() * HOME_RESTORED_MESSAGES.length)];
+        if (announce) {
+            this.write(message, { color: COLOR_WARNING });
+            this.renderPrompt();
+        }
+        return message;
     }
 
     /**
@@ -480,8 +661,20 @@ class TerminalEngine {
         // localStorage.setItem can throw (quota exceeded, private-browsing
         // mode, storage disabled, etc.) — catch it so a save failure just
         // means "this session isn't persisted", not "the terminal breaks".
+        const settingsJson = JSON.stringify(terminalSettings);
+
+        // This tab's own copy (see STORAGE_KEY_TAB_SESSION in
+        // constants.js). Separate from the shared saves below so that one
+        // failing doesn't stop the other; a tab that can't keep its own
+        // copy simply starts from the shared one after a reload.
         try {
-            localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(terminalSettings));
+            sessionStorage.setItem(STORAGE_KEY_TAB_SESSION, settingsJson);
+        } catch (err) {
+            // No per-tab storage available - nothing else to do.
+        }
+
+        try {
+            localStorage.setItem(STORAGE_KEY_SETTINGS, settingsJson);
             if (forceFs || this.fsDirty) {
                 localStorage.setItem(STORAGE_KEY_FILESYSTEM, FileSystemAPI.serialize());
                 this.fsDirty = false;

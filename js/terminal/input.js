@@ -630,6 +630,11 @@ Object.assign(TerminalEngine.prototype, {
                     // Special-cased hard reset: wipe saved state and reload the page
                     this.removeStorage(STORAGE_KEY_SETTINGS);
                     this.removeStorage(STORAGE_KEY_FILESYSTEM);
+                    try {
+                        sessionStorage.removeItem(STORAGE_KEY_TAB_SESSION);
+                    } catch (err) {
+                        // No per-tab storage - nothing to clear.
+                    }
                     location.reload();
                     return;
                 } 
@@ -716,6 +721,9 @@ Object.assign(TerminalEngine.prototype, {
         }
         document.getElementById("hidden-input").value = "";
         this.cursorPos = 0;
+        // Catch up with other tabs and repair a wiped home directory
+        // (see finishCommand() in core.js), then save.
+        this.finishCommand();
         this.saveSettings();
         this.scrollToBottom();
     },

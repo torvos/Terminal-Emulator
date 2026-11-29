@@ -80,7 +80,7 @@ Object.assign(TerminalEngine.prototype, {
     /**
      * Sets the editor's one-line header, and keeps the touch toolbar's
      * exit button label in step with it.
-     * @param {"saved"|"save-failed"|"confirm-discard"|null} notice - What
+     * @param {"saved"|"save-failed"|"save-failed-missing"|"confirm-discard"|null} notice - What
      *   to tell the user, or null for the normal header (key hints only).
      */
     setEditorNotice(notice) {
@@ -95,6 +95,11 @@ Object.assign(TerminalEngine.prototype, {
                 // Too big for the filesystem's size limits (see FS_MAX_*
                 // in constants.js).
                 text = `Editing: ${path} | NOT SAVED: No space left on device - shorten the file and save again | Esc Exit without saving`;
+                break;
+            case "save-failed-missing":
+                // The folder this file was in no longer exists (deleted
+                // from another tab while the file was open here).
+                text = `Editing: ${path} | NOT SAVED: this file's folder no longer exists | Esc Exit without saving`;
                 break;
             case "confirm-discard":
                 text = `Editing: ${path} | UNSAVED CHANGES - press Esc again to discard them | Ctrl+X Save & Exit | any other key keeps editing`;
@@ -142,6 +147,28 @@ Object.assign(TerminalEngine.prototype, {
             return;
         }
         this.editor.confirmingDiscard = false;
+
+        // Make sure the file being edited is still in the filesystem. It
+        // normally is, but another tab can delete it (or the folder it
+        // is in) while it is open here. If only the file is gone it is
+        // created again; if its folder is gone there is nowhere to save.
+        let node = this.fs.get(this.editor.path, ROOT);
+        if (!node) {
+            const place = this.fs.getParent(this.editor.path, ROOT);
+            const canCreate = place && this.fs.isDirectory(place.parent) &&
+                !this.fs.checkSpace(place.name, null, place.parent);
+            if (!canCreate) {
+                this.setEditorNotice("save-failed-missing");
+                return false;
+            }
+            node = this.fs.createFile(place.name.startsWith("."));
+            place.parent.children[place.name] = node;
+        } else if (!this.fs.isFile(node)) {
+            this.setEditorNotice("save-failed-missing");
+            return false;
+        }
+        this.editor.node = node;
+
         const wrote = this.fs.writeContent(this.editor.node, this.editorEl.value);
         if (!wrote) {
             // Nothing was written; the text stays in the editor so it can

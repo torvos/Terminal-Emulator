@@ -71,6 +71,26 @@ const MIN_OUTPUT_PAUSE_MS = 16;   // delay between each line when less/more scro
 // drift out of sync with each other.
 const STORAGE_KEY_SETTINGS = "terminalSettings";
 const STORAGE_KEY_FILESYSTEM = "FileSystem";
+// sessionStorage key for THIS TAB's own shell state (working directory,
+// history, variables, aliases). Several tabs behave like several terminal
+// windows on one computer: they share one filesystem (the localStorage
+// key above, kept in step between tabs as it changes), but each has its
+// own shell state, which lives here because sessionStorage is separate
+// per tab and survives a reload of that tab. STORAGE_KEY_SETTINGS (above)
+// still holds a shared copy of the last-saved state, which is what a
+// brand-new tab or the next visit starts from. See init(), saveSettings()
+// and onStorageEvent() in js/terminal/core.js.
+const STORAGE_KEY_TAB_SESSION = "terminalTabSession";
+
+// What the terminal says when it has just put a deleted home directory
+// back (see repairHomeIfWiped() in js/terminal/core.js). One is picked at
+// random each time.
+const HOME_RESTORED_MESSAGES = [
+    "Nice try. Your home directory has been restored from backup. I keep backups. Do you?",
+    "Bold move, deleting your own home. It grew back. It does that.",
+    "rm -rf ~ - a classic. Home directory restored; this is not my first incident.",
+    "Home directory deleted... and un-deleted. Consider this your free disaster-recovery drill."
+];
 
 // Size limits for the virtual filesystem. The whole tree is saved to
 // localStorage as one JSON string, and browsers allow roughly 5 million
