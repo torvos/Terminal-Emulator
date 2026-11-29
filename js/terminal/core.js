@@ -867,6 +867,118 @@ class TerminalEngine {
     }
 
     /**
+     * Creates the background worker used for regular expressions (see
+     * js/regex-worker.js), or returns null where that isn't possible:
+     * no Worker support, a page opened straight from disk (file://), or
+     * a Content-Security-Policy that doesn't allow workers.
+     * Kept as its own method so tests can substitute a stand-in.
+     * @returns {Worker|null}
+     */
+    createRegexWorker() {
+        if (typeof Worker !== "function") {
+            return null;
+        }
+        try {
+            return new Worker("js/regex-worker.js");
+        } catch (err) {
+            return null;
+        }
+    }
+
+    /**
+     * Runs a regular-expression search-and-replace over `lines` without
+     * letting a pathologically slow expression freeze the page.
+     *
+     * A pattern with no repetition in it (no * + ? or {n}) can't be
+     * slow, so it is simply run here. Anything else goes to a background
+     * worker, and this waits for the answer for at most
+     * REGEX_TIMEOUT_MS. If the time runs out - or the user presses
+     * Ctrl+C - the worker is shut down, which is the only way to stop a
+     * regular expression that is already running.
+     *
+     * @param {Object} job - See applyRegexReplace() in js/regex-worker.js:
+     *   { lines, pattern, flags, replacement, address }.
+     * @returns {Promise<string[]>} The lines after replacement.
+     * @throws {Error} With a message fit to show the user if the
+     *   expression took too long.
+     * @throws {TerminalInterrupt} If interrupted with Ctrl+C.
+     */
+    async regexReplaceLines(job) {
+        const cannotBeSlow = !/[*+?{]/.test(job.pattern);
+        if (cannotBeSlow) {
+            return applyRegexReplace(job);
+        }
+        if (!this._regexWorker) {
+            this._regexWorker = this.createRegexWorker();
+        }
+        const worker = this._regexWorker;
+        if (!worker) {
+            return applyRegexReplace(job); // no worker available - run it here
+        }
+
+        this.checkInterrupt();
+        const id = (this._regexJobId = (this._regexJobId ?? 0) + 1);
+
+        return new Promise((resolve, reject) => {
+            // Whatever happens, tidy up exactly once.
+            const finish = (settle, value) => {
+                clearTimeout(timer);
+                this._pendingDelays.delete(cancel);
+                worker.onmessage = null;
+                worker.onerror = null;
+                settle(value);
+            };
+            // A stuck worker can't be reused: shut it down, and let the
+            // next job start a fresh one.
+            const abandonWorker = () => {
+                worker.terminate();
+                this._regexWorker = null;
+            };
+            // Ctrl+C (requestInterrupt() calls every pending canceller)
+            const cancel = () => {
+                abandonWorker();
+                finish(reject, new TerminalInterrupt());
+            };
+            const timer = setTimeout(() => {
+                abandonWorker();
+                const seconds = REGEX_TIMEOUT_MS / 1000;
+                finish(reject, new Error(
+                    `regular expression took too long (stopped after ${seconds} second${seconds === 1 ? "" : "s"})`
+                ));
+            }, REGEX_TIMEOUT_MS);
+
+            worker.onmessage = (event) => {
+                const reply = event.data;
+                if (!reply || reply.id !== id) {
+                    return; // an answer to an earlier, abandoned job
+                }
+                if (reply.error !== undefined) {
+                    finish(reject, new Error(reply.error));
+                } else {
+                    finish(resolve, reply.lines);
+                }
+            };
+            // The worker itself failed (e.g. its script couldn't be
+            // loaded): fall back to running the job here.
+            worker.onerror = (event) => {
+                if (event && typeof event.preventDefault === "function") {
+                    event.preventDefault();
+                }
+                abandonWorker();
+                this.createRegexWorker = () => null; // don't keep retrying
+                try {
+                    finish(resolve, applyRegexReplace(job));
+                } catch (err) {
+                    finish(reject, err);
+                }
+            };
+
+            this._pendingDelays.add(cancel);
+            worker.postMessage({ id, job });
+        });
+    }
+
+    /**
      * Stops the running command if Ctrl+C has been pressed, by throwing
      * TerminalInterrupt. Called at the points where it is safe to stop:
      * before each command in a pipeline, before each printed line, and on

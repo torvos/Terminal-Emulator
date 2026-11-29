@@ -111,6 +111,7 @@ function loadAsModule(relativePath) {
 }
 
 loadAsScript("constants.js");
+loadAsScript("regex-worker.js");
 loadAsScript("terminal/core.js");
 
 loadAsModule("filesystem/seed.js");
