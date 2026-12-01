@@ -19,7 +19,8 @@ registerCommand("sed", {
     examples: [
         "sed 's/apple/orange/' fruits.txt",
         "sed 's/apple/orange/g' fruits.txt",
-        "sed '4s/apple/orange/' fruits.txt"
+        "sed '4s/apple/orange/' fruits.txt",
+        "sed -n '2p' fruits.txt"
     ],
     async execute(terminal, args, stdin) {
         // Print usage info and exit early when --help is passed
@@ -154,15 +155,53 @@ registerCommand("sed", {
         }
 
         else if (command === "p") {
-            // "p" command: just print the matching line(s), ignoring -i/-n
+            // "p" command: print the addressed line(s) - or every line,
+            // if no address was given - IN ADDITION to sed's normal
+            // printing of every line. So, as in real sed:
+            //   sed p        every line twice
+            //   sed 2p       every line, with line 2 twice
+            //   sed -n p     every line once  (-n turns off the normal printing)
+            //   sed -n 2p    just line 2
+            // An address past the end of the input matches nothing, so
+            // `sed 5p` on three lines simply prints the three lines.
+            //
+            // Text ending in a newline splits into its lines plus one
+            // empty piece after the last newline. That piece is not a
+            // line, so it is set aside here (it would otherwise be
+            // "printed" too, adding blank lines) and the final newline
+            // is put back afterwards.
+            const endsWithNewline = lines.length > 1 && lines[lines.length - 1] === "";
+            const realLines = endsWithNewline ? lines.slice(0, -1) : lines;
             const output = [];
-            lines.forEach((line, index) => {
-                if (address === null || address === index + 1) {
+            realLines.forEach((line, index) => {
+                const addressed = address === null || address === index + 1;
+                if (!silent) {
+                    output.push(line);
+                }
+                if (addressed) {
                     output.push(line);
                 }
             });
+            const printed = output.join("\n") + (endsWithNewline && output.length > 0 ? "\n" : "");
+
+            if (inPlace && node) {
+                const wrote = terminal.fs.writeContent(node, printed);
+                if (!wrote) {
+                    return {
+                        stdout: "",
+                        stderr: `sed: ${target}: No space left on device`,
+                        exitCode: EXIT_FAILURE
+                    };
+                }
+                terminal.fsDirty = true;
+                return {
+                    stdout: "",
+                    stderr: "",
+                    exitCode: EXIT_SUCCESS
+                };
+            }
             return {
-                stdout: output.join("\n"),
+                stdout: printed,
                 stderr: "",
                 exitCode: EXIT_SUCCESS
             };
