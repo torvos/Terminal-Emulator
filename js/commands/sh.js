@@ -375,8 +375,32 @@
         if (result.stderr) terminal._captureBuffer.stderr.push(result.stderr);
     }
 
+    // Shows an expansion error (see ShellExpansionError in core.js) raised
+    // while working out an if/while condition or a for-loop's list, and
+    // records the failure in $?. Goes to the same place as the script's
+    // other output: its capture buffer when that is being collected (the
+    // script is in a pipe or redirect), otherwise the screen.
+    function reportExpansionError(terminal, err) {
+        terminal.lastExitCode = EXIT_FAILURE;
+        if (terminal._captureBuffer) {
+            terminal._captureBuffer.stderr.push(err.message);
+        } else {
+            terminal.write(terminal.formatErrorLine(err.message));
+        }
+    }
+
     async function evaluateCondition(terminal, conditionRaw) {
-        const condition = (await terminal.expandAll(conditionRaw)).trim();
+        let condition;
+        try {
+            condition = (await terminal.expandAll(conditionRaw)).trim();
+        } catch (err) {
+            // e.g. `if [ $((1/0)) -eq 0 ]`: report it and treat the
+            // condition as false, so the script carries on with whatever
+            // follows instead of stopping dead - as a real shell does.
+            if (!(err instanceof ShellExpansionError)) throw err;
+            reportExpansionError(terminal, err);
+            return false;
+        }
         if (!condition) return false;
 
         let negate = false;
@@ -403,7 +427,16 @@
     // tokens against the filesystem (falling back to the literal token if
     // nothing matches).
     async function expandForItems(terminal, itemsText) {
-        const expanded = await terminal.expandAll(itemsText);
+        let expanded;
+        try {
+            expanded = await terminal.expandAll(itemsText);
+        } catch (err) {
+            // A bad expression in the list: report it and loop over
+            // nothing, rather than abandoning the whole script.
+            if (!(err instanceof ShellExpansionError)) throw err;
+            reportExpansionError(terminal, err);
+            return [];
+        }
         const tokens = terminal.tokenize(expanded);
         const items = [];
         for (const token of tokens) {

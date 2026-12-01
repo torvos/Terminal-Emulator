@@ -22,6 +22,21 @@ class TerminalInterrupt extends Error {
     }
 }
 
+/**
+ * Thrown when expanding a command line fails in a way the user has to be
+ * told about - at present, an arithmetic error inside $((...)) such as
+ * division by zero or a malformed expression. Its message is ready to
+ * show. Raised from expandAll() in parser.js and caught in execute()
+ * (execute.js), which prints it and skips the command the expansion was
+ * part of, as a real shell does.
+ */
+class ShellExpansionError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "ShellExpansionError";
+    }
+}
+
 class TerminalEngine {
 
     /**

@@ -342,6 +342,13 @@ Object.assign(TerminalEngine.prototype, {
                         this.lastExitCode = EXIT_SUCCESS;
                     }
                     const resolvedAssignments = [];
+                    let group;
+                    // Expanding $VAR / $(...) / $((...)) can fail - e.g.
+                    // $((1/0)). When it does, say why and skip just this
+                    // command (later ones on the line still run, with $?
+                    // set to 1), as a real shell does. The try block runs
+                    // from here to where `group` is expanded below.
+                    try {
                     for (const { name, rawValue } of assignments) {
                         // restoreGlobChars() undoes expandAll()'s protection
                         // of any quote/operator character that came from a
@@ -388,7 +395,16 @@ Object.assign(TerminalEngine.prototype, {
                     // `FOO=hello printenv FOO` DOES print "hello", since
                     // printenv reads its process's environment directly
                     // rather than via shell substitution).
-                    let group = await this.expandAll(assignments.length > 0 ? rest : segment.text);
+                    group = await this.expandAll(assignments.length > 0 ? rest : segment.text);
+                    } catch (err) {
+                        if (!(err instanceof ShellExpansionError)) {
+                            throw err;
+                        }
+                        this.lastExitCode = EXIT_FAILURE;
+                        await emitErrorLine(err.message);
+                        await flushPace();
+                        continue;
+                    }
 
                     // NOW apply any prefix assignments (e.g.
                     // "FOO=hello echo $FOO", "FOO=a BAR=b some-cmd") as a

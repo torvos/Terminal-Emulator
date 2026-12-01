@@ -1008,8 +1008,13 @@ Object.assign(TerminalEngine.prototype, {
                         let value;
                         try {
                             value = this.evaluateArithmetic(innerExpanded);
-                        } catch {
-                            value = 0;
+                        } catch (err) {
+                            // A bad expression is an error the user needs
+                            // to see (division by zero, a typo...), not a
+                            // silent 0. execute() catches this, prints it
+                            // and skips the command - see
+                            // ShellExpansionError in core.js.
+                            throw new ShellExpansionError(`${innerRaw.trim()}: ${err.message}`);
                         }
                         result += String(value); // a number - never needs protecting
                         i = end - 1;

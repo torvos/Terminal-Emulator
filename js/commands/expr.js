@@ -39,13 +39,17 @@ registerCommand("expr", {
 
         const isInt = (v) => /^-?\d+$/.test(v);
         const truthy = (v) => v !== "" && v !== "0";
+        // Whole numbers are handled as BigInt, so results stay exact
+        // however large they get (an ordinary JavaScript number is only
+        // exact up to about 9 quadrillion, and prints as "1e+32" beyond
+        // 21 digits).
         const asInt = (v) => {
             if (!isInt(v)) fail("non-integer argument");
-            return parseInt(v, 10);
+            return BigInt(v);
         };
         const compare = (op, a, b) => {
             // Compare as numbers when both sides are integers, otherwise as text
-            const [x, y] = isInt(a) && isInt(b) ? [Number(a), Number(b)] : [a, b];
+            const [x, y] = isInt(a) && isInt(b) ? [BigInt(a), BigInt(b)] : [a, b];
             switch (op) {
                 case "=": return x === y;
                 case "!=": return x !== y;
@@ -100,8 +104,9 @@ registerCommand("expr", {
                 const right = parseAtom();
                 const a = asInt(left);
                 const b = asInt(right);
-                if ((op === "/" || op === "%") && b === 0) fail("division by zero");
-                left = String(op === "*" ? a * b : op === "/" ? Math.trunc(a / b) : a % b);
+                if ((op === "/" || op === "%") && b === 0n) fail("division by zero");
+                // BigInt division truncates toward zero, as expr does
+                left = String(op === "*" ? a * b : op === "/" ? a / b : a % b);
             }
             return left;
         }
