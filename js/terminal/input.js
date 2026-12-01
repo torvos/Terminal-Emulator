@@ -7,6 +7,65 @@
 Object.assign(TerminalEngine.prototype, {
 
     /**
+     * Finds where the character next to a position in the input line
+     * begins or ends, so the cursor moves - and Backspace deletes - by
+     * one character as the user sees it.
+     *
+     * A JavaScript string is a sequence of 16-bit units, and one visible
+     * character is not always one unit: most emoji take two, and some
+     * characters are built from several pieces (a letter plus a
+     * combining accent, a flag, a family emoji joined from several
+     * people). Stepping by one unit can leave the cursor in the middle
+     * of such a character; deleting from there removes half of it and
+     * corrupts the line.
+     *
+     * @param {number} position - A position in this.currentInput.
+     * @param {number} direction - -1 for the boundary before `position`,
+     *   1 for the boundary after it.
+     * @returns {number} The nearest character boundary in that direction
+     *   (0 or the line's length at the ends).
+     */
+    characterBoundary(position, direction) {
+        const text = this.currentInput;
+        position = Math.max(0, Math.min(text.length, position));
+
+        // Start positions of every visible character, plus the end.
+        let boundaries;
+        if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+            if (!this._graphemeSegmenter) {
+                this._graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+            }
+            boundaries = [...this._graphemeSegmenter.segment(text)].map(part => part.index);
+        } else {
+            // Older browsers: at least keep the two halves of an emoji
+            // (a "surrogate pair") together.
+            boundaries = [];
+            for (let i = 0; i < text.length; i++) {
+                const isSecondHalf = i > 0 &&
+                    text.charCodeAt(i) >= 0xDC00 && text.charCodeAt(i) <= 0xDFFF &&
+                    text.charCodeAt(i - 1) >= 0xD800 && text.charCodeAt(i - 1) <= 0xDBFF;
+                if (!isSecondHalf) {
+                    boundaries.push(i);
+                }
+            }
+        }
+        boundaries.push(text.length);
+
+        if (direction < 0) {
+            let previous = 0;
+            for (const boundary of boundaries) {
+                if (boundary >= position) break;
+                previous = boundary;
+            }
+            return previous;
+        }
+        for (const boundary of boundaries) {
+            if (boundary > position) return boundary;
+        }
+        return text.length;
+    },
+
+    /**
      * Whether any text on the page is currently selected (highlighted)
      * with the mouse or keyboard. Used to tell "click to focus" from
      * "finished selecting", and Ctrl+C "copy" from Ctrl+C "interrupt".
@@ -306,14 +365,20 @@ Object.assign(TerminalEngine.prototype, {
                     this.handleEnter();
                     break;
 
-                case "Backspace":
+                case "Backspace": {
                     e.preventDefault();
                     if (this.cursorPos === 0) break;
+                    // Delete one whole character as the user sees it -
+                    // which for an emoji or an accented letter can be
+                    // several units of the underlying string. See
+                    // characterBoundary() below.
+                    const start = this.characterBoundary(this.cursorPos, -1);
                     this.currentInput =
-                        this.currentInput.slice(0, this.cursorPos - 1) +
+                        this.currentInput.slice(0, start) +
                         this.currentInput.slice(this.cursorPos);
-                    this.cursorPos--;
-                    break;                    
+                    this.cursorPos = start;
+                    break;
+                }
 
                 case "ArrowUp":
                     this.historyUp();
@@ -323,12 +388,14 @@ Object.assign(TerminalEngine.prototype, {
                     this.historyDown();
                     break;
 
+                // Left/Right step over one whole character at a time, so
+                // the cursor can never stop in the middle of an emoji.
                 case "ArrowLeft":
-                    this.cursorPos = Math.max(0, this.cursorPos - 1);
+                    this.cursorPos = this.characterBoundary(this.cursorPos, -1);
                     break;
 
                 case "ArrowRight":
-                    this.cursorPos = Math.min(this.currentInput.length, this.cursorPos + 1);
+                    this.cursorPos = this.characterBoundary(this.cursorPos, 1);
                     break;
 
                 case "Tab":
