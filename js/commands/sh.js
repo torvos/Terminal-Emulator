@@ -474,9 +474,16 @@
     // a "break"/"continue" signal upward if one of them produces one
     // (used so break/continue inside nested blocks can escape enclosing
     // if-statements to reach the nearest loop).
+    //
+    // "exit" is a third signal: the `exit` command (js/commands/exit.js)
+    // sets terminal._scriptExit, and from then on every level returns
+    // "exit" straight away - out of any loops and if-blocks - until
+    // runScript() below, which ends the script with the requested status.
     async function runStatements(terminal, stmts) {
         for (const stmt of stmts) {
+            if (terminal._scriptExit) return "exit";
             const signal = await runStatement(terminal, stmt);
+            if (terminal._scriptExit) return "exit";
             if (signal) return signal;
         }
         return null;
@@ -521,6 +528,7 @@
                     }
                     await maybeYield(terminal, iterations);
                     const signal = await runStatements(terminal, stmt.body);
+                    if (signal === "exit") return "exit";
                     if (signal === "break") break;
                     // Note: "continue" signals simply fall through here since
                     // the while's own condition check re-runs on the next iteration
@@ -538,6 +546,7 @@
                     await maybeYield(terminal, i);
                     terminal.env[stmt.varName] = items[i];
                     const signal = await runStatements(terminal, stmt.body);
+                    if (signal === "exit") return "exit";
                     if (signal === "break") break;
                 }
                 return null;
@@ -557,7 +566,7 @@
     registerCommand("sh", {
         name: "Execute commands from a script file.",
         synopsis: "sh [OPTIONS] SCRIPT [ARGS...]",
-        description: "Read the specified file and execute it as a shell script, in order, as if it had been typed at the prompt. Lines beginning with '#' are treated as comments and skipped. Positional parameters ($0, $1.., $@, $#) are available based on ARGS, and $? holds the exit code of the last command run. Supports variable assignment (NAME=value), $((arithmetic)) expansion, if/elif/else/fi, for/in/do/done and while/do/done loops, break/continue, and POSIX-style [ ] test expressions.",
+        description: "Read the specified file and execute it as a shell script, in order, as if it had been typed at the prompt. Lines beginning with '#' are treated as comments and skipped. Positional parameters ($0, $1.., $@, $#) are available based on ARGS, and $? holds the exit code of the last command run. Supports variable assignment (NAME=value), $((arithmetic)) expansion, if/elif/else/fi, for/in/do/done and while/do/done loops, break/continue, exit, and POSIX-style [ ] test expressions.",
         options: [
             "-x    Print each command to standard output before it is executed."
         ],
@@ -741,9 +750,18 @@
             }
 
             let ownCaptureBuffer;
+            let exitRequest = null;
+            // A script that calls another starts it with a clean slate
+            const outerExit = terminal._scriptExit;
+            terminal._scriptExit = null;
             try {
                 await runStatements(terminal, program);
             } finally {
+                // `exit` ends THIS script only: note what it asked for and
+                // put back whatever the calling script had (normally
+                // nothing), so the caller carries on.
+                exitRequest = terminal._scriptExit;
+                terminal._scriptExit = outerExit ?? null;
                 if (trace) {
                     terminal.env.SCRIPTDEBUG = previousDebug;
                 }
@@ -755,7 +773,7 @@
             return {
                 stdout: capturing ? ownCaptureBuffer.stdout.join("\n") : "",
                 stderr: capturing ? ownCaptureBuffer.stderr.join("\n") : "",
-                exitCode: terminal.lastExitCode ?? 0
+                exitCode: exitRequest ? exitRequest.code : (terminal.lastExitCode ?? 0)
             };
         }
     });

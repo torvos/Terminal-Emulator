@@ -694,15 +694,12 @@ Object.assign(TerminalEngine.prototype, {
                     return;
                 }
                 if (input === "reset"){
-                    // Special-cased hard reset: wipe saved state and reload the page
-                    this.removeStorage(STORAGE_KEY_SETTINGS);
-                    this.removeStorage(STORAGE_KEY_FILESYSTEM);
-                    try {
-                        sessionStorage.removeItem(STORAGE_KEY_TAB_SESSION);
-                    } catch (err) {
-                        // No per-tab storage - nothing to clear.
-                    }
-                    location.reload();
+                    // Hard reset: wipe saved state and reload the page. Done
+                    // here, before the line is recorded in history or run,
+                    // so nothing about it is saved on the way out. (The
+                    // `reset` command itself - js/commands/reset.js -
+                    // covers the cases that don't come through here.)
+                    this.resetSession();
                     return;
                 } 
 

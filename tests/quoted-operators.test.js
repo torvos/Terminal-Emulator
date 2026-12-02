@@ -32,8 +32,10 @@ test("an escaped \\> is a plain argument", async () => {
     assertEqual((await run("echo \\>")).stdout.trim(), ">");
 });
 
-test("a trailing operator with no target stays a plain word, as before", async () => {
-    assertEqual((await run("echo hi >")).stdout.trim(), "hi >");
+test("a trailing operator with no target is a syntax error, as in a real shell", async () => {
+    const r = await run("echo hi >");
+    assertEqual(r.stdout.trim(), "syntax error near unexpected token `newline'");
+    assertEqual(r.exitCode, 2);
 });
 
 test("expr can compare with '>' and '<' now that they are not redirects", async () => {

@@ -293,6 +293,11 @@ Object.assign(TerminalEngine.prototype, {
                     // OUTER for-loop reach any later segments - matching
                     // real bash, e.g. `false && echo a || echo b` runs
                     // "echo b" even though "echo a" is skipped.
+                    // `exit` inside a script: nothing after it on the line
+                    // runs either (see _scriptExit in js/commands/sh.js).
+                    if (this._scriptExit) {
+                        continue;
+                    }
                     if (segment.op === "&&" && this.lastExitCode !== EXIT_SUCCESS) {
                         continue;
                     }
@@ -363,7 +368,7 @@ Object.assign(TerminalEngine.prototype, {
                         // real "|" character, forever - since nothing else
                         // would ever restore it after this point.
                         const varValue = this.restoreGlobChars(
-                            this.dequoteAssignmentValue(await this.expandAll(rawValue))
+                            this.dequoteAssignmentValue(await this.expandAll(this.expandTilde(rawValue)))
                         );
                         resolvedAssignments.push({ name, varValue });
                     }
@@ -395,7 +400,7 @@ Object.assign(TerminalEngine.prototype, {
                     // `FOO=hello printenv FOO` DOES print "hello", since
                     // printenv reads its process's environment directly
                     // rather than via shell substitution).
-                    group = await this.expandAll(assignments.length > 0 ? rest : segment.text);
+                    group = await this.expandAll(this.expandTilde(assignments.length > 0 ? rest : segment.text));
                     } catch (err) {
                         if (!(err instanceof ShellExpansionError)) {
                             throw err;
@@ -452,7 +457,23 @@ Object.assign(TerminalEngine.prototype, {
                         // Ctrl+C stops here, before the next command starts
                         this.checkInterrupt();
                         const parsed = this.parseCommand(pipeline[index]);
-                        const cmd = this.restoreGlobChars(parsed.cmd);
+
+                        // A redirect with nothing to point at (`echo hi >`,
+                        // `cat <`, `echo a > > f`): a syntax error. Nothing
+                        // on this pipeline runs and no file is touched.
+                        if (parsed.syntaxError) {
+                            this.lastExitCode = EXIT_SYNTAX_ERROR;
+                            await emitErrorLine(`syntax error near unexpected token \`${parsed.syntaxError}'`);
+                            await flushPace();
+                            break;
+                        }
+
+                        // A line that is only redirects (`> file`) has no
+                        // command: the redirects still happen (that is how
+                        // a shell creates or empties a file), nothing runs.
+                        const cmd = parsed.cmd === undefined
+                            ? undefined
+                            : this.restoreGlobChars(parsed.cmd);
 
                         // Expand any wildcard args (*, ?) against the filesystem;
                         // args with no matches are passed through literally, but
@@ -515,6 +536,10 @@ Object.assign(TerminalEngine.prototype, {
                                 stderr: redirectSetupError,
                                 exitCode: EXIT_FAILURE
                             };
+                        }
+                        else if (cmd === undefined) {
+                            // Only redirects, set up above - nothing to run
+                            result = { stdout: "", stderr: "", exitCode: EXIT_SUCCESS };
                         }
                         else if (command?.execute) {
                             // Registered built-in command - run its execute() handler

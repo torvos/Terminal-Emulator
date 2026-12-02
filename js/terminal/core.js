@@ -401,6 +401,23 @@ class TerminalEngine {
     }
 
     /**
+     * The `reset` command: deletes everything this site has saved - the
+     * shared filesystem and settings, and this tab's own shell state -
+     * and reloads the page, which then starts from the defaults.
+     */
+    resetSession() {
+        this._resetting = true; // stops saveSettings() writing anything back
+        this.removeStorage(STORAGE_KEY_SETTINGS);
+        this.removeStorage(STORAGE_KEY_FILESYSTEM);
+        try {
+            sessionStorage.removeItem(STORAGE_KEY_TAB_SESSION);
+        } catch (err) {
+            // No per-tab storage - nothing to clear.
+        }
+        location.reload();
+    }
+
+    /**
      * Reads this tab's own saved shell state (see STORAGE_KEY_TAB_SESSION
      * in constants.js) and checks it the same way the shared settings
      * are checked.
@@ -661,6 +678,12 @@ class TerminalEngine {
      *   may have changed it).
      */
     saveSettings({ forceFs = false } = {}){
+        // A reset is under way (see resetSession()): the saved data has
+        // just been deleted on purpose and the page is about to reload,
+        // so nothing must be written back.
+        if (this._resetting) {
+            return;
+        }
         const terminalSettings = {
             history: this.history,
             historyIndex: this.historyIndex,

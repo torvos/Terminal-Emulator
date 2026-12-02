@@ -7,7 +7,7 @@
  */
 registerCommand("export", {
     name: "Set or update environment variables.",
-    synopsis : "export NAME=VALUE",
+    synopsis : "export NAME=VALUE...",
     description: "Create or modify an environment variable that will be available to subsequently executed commands. A bare NAME=VALUE (without 'export') works the same way.",
     options: [],
     examples: [
@@ -24,9 +24,7 @@ registerCommand("export", {
                 exitCode: EXIT_SUCCESS
             };                
         }
-        const assignment = args[0];
-
-        if (!assignment) {
+        if (args.length === 0) {
             return {
                 stdout: "",
                 stderr: "export: missing operand",
@@ -34,26 +32,29 @@ registerCommand("export", {
             };
         }
 
-        const eq = assignment.indexOf("=");
-
-        if (eq === -1 || eq === 0) {
-            // No "=" found, or it's the very first character (empty variable name)
-            return {
-                stdout: "",
-                stderr: "export: usage: export NAME=VALUE",
-                exitCode: EXIT_FAILURE
-            };
+        // Each argument is NAME=VALUE (set it) or a bare NAME (in a real
+        // shell: mark an existing variable for export; every variable
+        // here already is, so there is nothing to do). A name must look
+        // like a variable name - letters, digits and underscores, not
+        // starting with a digit - or it is refused, as bash does, while
+        // the other arguments are still applied.
+        const errors = [];
+        for (const assignment of args) {
+            const eq = assignment.indexOf("=");
+            const name = eq === -1 ? assignment : assignment.slice(0, eq);
+            if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+                errors.push(`export: \`${assignment}': not a valid identifier`);
+                continue;
+            }
+            if (eq !== -1) {
+                terminal.env[name] = assignment.slice(eq + 1);
+            }
         }
-
-        const name = assignment.slice(0, eq);
-        const value = assignment.slice(eq + 1);
-
-        terminal.env[name] = value;
 
         return {
             stdout: "",
-            stderr: "",
-            exitCode: EXIT_SUCCESS
+            stderr: errors.join("\n"),
+            exitCode: errors.length ? EXIT_FAILURE : EXIT_SUCCESS
         };
     }
 });

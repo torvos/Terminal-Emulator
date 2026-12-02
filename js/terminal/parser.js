@@ -685,24 +685,105 @@ Object.assign(TerminalEngine.prototype, {
         const tokens = this.tokenize(spaced);
         const redirects = [];
         const remaining = [];
+        let syntaxError = null;
+        const operatorAt = (index) => {
+            const token = tokens[index];
+            if (token === undefined || !token.startsWith(OP_MARK)) return null;
+            const markIndex = Number(token.slice(OP_MARK.length));
+            return Number.isInteger(markIndex) ? operatorMarks[markIndex] : null;
+        };
 
         for (let i = 0; i < tokens.length; i++) {
             const token = tokens[i];
             const markIndex = token.startsWith(OP_MARK) ? Number(token.slice(OP_MARK.length)) : NaN;
-            if (Number.isInteger(markIndex) && tokens[i + 1] !== undefined) {
+            if (Number.isInteger(markIndex)) {
+                // A redirect operator must be followed by the file it
+                // points at. If the line ends there (`echo hi >`), or
+                // another operator follows (`echo a > > f`), that is a
+                // syntax error, named the way bash names it.
+                const nextOperator = operatorAt(i + 1);
+                if (tokens[i + 1] === undefined || nextOperator !== null) {
+                    syntaxError = syntaxError ?? (nextOperator ?? "newline");
+                    continue;
+                }
                 redirects.push({ operator: operatorMarks[markIndex], target: tokens[i + 1] });
                 i++; // consume the target too, it's not a plain argument
                 continue;
             }
-            // A marked operator with no target after it stays a plain word, as before
-            remaining.push(Number.isInteger(markIndex) ? operatorMarks[markIndex] : token);
+            remaining.push(token);
         }
 
         return {
+            // undefined when the line is only redirects (`> file`)
             cmd: remaining[0],
             args: remaining.slice(1),
-            redirects
+            redirects,
+            // null, or the token bash would complain about
+            syntaxError
         };
+    },
+
+    /**
+     * Tilde expansion: an unquoted "~" at the start of a word, standing
+     * alone or followed by "/", is replaced by the home directory - so
+     * `echo ~` prints /home/guest and `ls ~/docs` lists that folder, as
+     * in a real shell. (Commands that take a path already understood a
+     * leading "~" themselves; this makes it work everywhere, including
+     * for commands like echo that never look at the filesystem.)
+     *
+     * Left alone: a "~" inside quotes, one escaped with a backslash, one
+     * in the middle of a word ("notes.txt~", "a~b"), and "~name" forms.
+     *
+     * Runs before $-expansion, as in bash, so a "~" that comes out of a
+     * variable is not expanded.
+     * @param {string} text - One command (or assignment value), unexpanded.
+     * @returns {string}
+     */
+    expandTilde(text) {
+        if (!text.includes("~")) {
+            return text;
+        }
+        const home = typeof this.env.HOME === "string" && this.env.HOME !== "" ? this.env.HOME : HOME;
+        // The home path is a value, not syntax: shield any character in
+        // it that later parsing stages would otherwise act on.
+        const replacement = this.protectExpansionChars(home);
+        const WORD_BREAK = " \t\n|<>(";   // a "~" right after one of these starts a word
+        const AFTER_OK = " \t\n/|<>);&";  // ...and must be followed by one of these, or the end
+
+        let result = "";
+        let inSingle = false;
+        let inDouble = false;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (!inSingle && ch === "\\" && i + 1 < text.length) {
+                result += ch + text[i + 1]; // an escaped character is never special
+                i++;
+                continue;
+            }
+            if (inSingle) {
+                if (ch === "'") inSingle = false;
+                result += ch;
+                continue;
+            }
+            if (inDouble) {
+                if (ch === '"') inDouble = false;
+                result += ch;
+                continue;
+            }
+            if (ch === "'") { inSingle = true; result += ch; continue; }
+            if (ch === '"') { inDouble = true; result += ch; continue; }
+
+            if (ch === "~") {
+                const startsWord = i === 0 || WORD_BREAK.includes(text[i - 1]);
+                const endsCleanly = i + 1 >= text.length || AFTER_OK.includes(text[i + 1]);
+                if (startsWord && endsCleanly) {
+                    result += replacement;
+                    continue;
+                }
+            }
+            result += ch;
+        }
+        return result;
     },
 
     // Expands backslash escapes the way bash's $'...' (ANSI-C quoting) does:
