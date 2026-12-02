@@ -48,6 +48,13 @@ registerCommand("tree", {
         // indentation for nested levels.
         function walk(node, prefix = "", depth = 1) {
             if (!node.children) return;
+            // Listing a directory needs "r" on it; one that can't be read
+            // is marked the way the real `tree` marks it, and skipped.
+            if (!terminal.fs.permits(node, "r")) {
+                lines.push(`${prefix}└── [error opening dir]`);
+                lineSegments.push(undefined);
+                return;
+            }
 
             let keys = Object.keys(node.children);
 

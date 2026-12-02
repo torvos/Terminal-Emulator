@@ -107,6 +107,15 @@ registerCommand("edit", {
                 exitCode: EXIT_FAILURE
             };
         }
+        // Opening a file in the editor shows its contents, which needs
+        // "r". (Saving needs "w" - checked when you save, in saveEditor().)
+        if (!terminal.fs.permits(node, "r")) {
+            return {
+                stdout: "",
+                stderr: `edit: ${target}: Permission denied`,
+                exitCode: EXIT_FAILURE
+            };
+        }
         terminal.openEditor(node, path);
 
         return {

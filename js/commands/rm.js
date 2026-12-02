@@ -44,36 +44,57 @@ registerCommand("rm", {
 
         // Recursively deletes every descendant entry of `dir` before the
         // directory itself gets removed by the caller below.
-        function removeChildren(dir) {
-            if (!dir.children) {
-                return;
+        // Empties a directory, recursively, as far as permissions allow -
+        // the way `rm -r` really behaves: it removes everything it is
+        // allowed to and reports the rest.
+        //   - going into a directory needs "r" (to see what is there)
+        //     and "x" on it;
+        //   - removing an entry from it also needs "w" on it.
+        // Anything that can't be removed stays where it is, and so does
+        // every directory above it, since a directory with something
+        // still in it can't be removed either.
+        // Returns the error messages (an empty list if everything went).
+        function removeChildren(dir, path) {
+            const fs = terminal.fs;
+            if (!dir.children || Object.keys(dir.children).length === 0) {
+                return [];
             }
+            if (!fs.permits(dir, "r") || !fs.permits(dir, "x")) {
+                return [`rm: cannot remove '${path}': Permission denied`];
+            }
+            const canRemoveEntries = fs.permits(dir, "w");
 
+            const problems = [];
+            let removedAny = false;
             for (const key of Object.keys(dir.children)) {
                 const child = dir.children[key];
+                const childPath = `${path.replace(/\/$/, "")}/${key}`;
 
-                if (terminal.fs.isDirectory(child)) {
-                    removeChildren(child);
+                if (fs.isDirectory(child)) {
+                    const inner = removeChildren(child, childPath);
+                    if (inner.length > 0) {
+                        problems.push(...inner);
+                        continue; // not empty - it has to stay
+                    }
                 }
-
+                if (!canRemoveEntries) {
+                    problems.push(`rm: cannot remove '${childPath}': Permission denied`);
+                    continue;
+                }
                 delete dir.children[key];
+                removedAny = true;
             }
+            if (removedAny) {
+                dir.modified = Date.now();
+            }
+            return problems;
         }
 
-        // Removes a single target, returning an error message string on
-        // failure or null on success. Errors are collected by the loop
-        // below rather than aborting the whole command - like real `rm`,
-        // one bad target (e.g. a wildcard match that's a directory,
-        // hit without -r) shouldn't stop the rest from being removed.
         function removeOne(target) {
             if (target === ROOT) {
-                // Hard-coded guard: never allow deleting the filesystem root
                 return "rm: prohibited to use on '/'";
             }
 
-            // Structural (deletes the entry) - always blocked for protected
-            // system paths, devices included: `rm /dev/null` shouldn't work
-            // even though /dev/null itself is happy to be written *through*.
             if (terminal.fs.isProtected(target, terminal.cwd)) {
                 return `rm: cannot remove '${target}': Permission denied`;
             }
@@ -81,17 +102,23 @@ registerCommand("rm", {
             const result = terminal.fs.getParent(target, terminal.cwd);
 
             if (!result || !result.parent.children[result.name]) {
+                // File doesn't exist: an error normally, silently fine with -f
                 if (force) {
-                    // -f: missing target is silently treated as success
                     return null;
                 }
                 return `rm: cannot remove '${target}': No such file or directory`;
             }
 
             const node = result.parent.children[result.name];
+            // Removing an entry depends on the directory it is in ("w" and
+            // "x" there), not on the entry's own mode - which is why a
+            // read-only file in your own directory can still be deleted.
+            const parentRefusal = terminal.fs.checkRemove(result.parent);
+            const denied = `rm: cannot remove '${target}': Permission denied`;
 
             if (terminal.fs.isSymlink(node)) {
-                // Symlinks themselves are removed directly (their target is untouched)
+                if (parentRefusal) return denied;
+                // Remove the link itself, not whatever it points to
                 result.parent.modified = Date.now();
                 delete result.parent.children[result.name];
                 return null;
@@ -101,13 +128,21 @@ registerCommand("rm", {
                 if (!recursive) {
                     return `rm: cannot remove '${target}': Is a directory`;
                 }
-                removeChildren(node);
+                // Empty it first. This happens even when the directory
+                // itself can't be removed afterwards - as with `rm -rf ~`,
+                // where everything in the home directory goes but the
+                // directory stays, because /home isn't the visitor's.
+                const problems = removeChildren(node, target);
+                if (problems.length > 0) {
+                    return problems.join("\n");
+                }
+                if (parentRefusal) return denied;
                 result.parent.modified = Date.now();
                 delete result.parent.children[result.name];
                 return null;
             }
 
-            // Plain file
+            if (parentRefusal) return denied;
             result.parent.modified = Date.now();
             delete result.parent.children[result.name];
             return null;

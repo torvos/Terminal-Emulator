@@ -96,6 +96,23 @@ registerCommand("cp", {
                 return `cp: ${destPath}: already exists`;
             }
 
+            // Copying reads the source: a file needs "r", and a directory
+            // needs "r" and "x" on itself and on every directory inside
+            // it, with "r" on every file. If any of it can't be read the
+            // copy is refused whole, rather than made with pieces missing.
+            const unreadable = (function findUnreadable(node) {
+                if (terminal.fs.isDirectory(node)) {
+                    if (!terminal.fs.permits(node, "r") || !terminal.fs.permits(node, "x")) {
+                        return true;
+                    }
+                    return Object.values(node.children).some(findUnreadable);
+                }
+                return terminal.fs.isFile(node) && !terminal.fs.permits(node, "r");
+            })(src.parent.children[src.name]);
+            if (unreadable) {
+                return `cp: cannot open '${source}' for reading: Permission denied`;
+            }
+
             const spaceError = terminal.fs.checkSpace(dest.name, src.parent.children[src.name], dest.parent);
             if (spaceError) {
                 return `cp: ${destPath}: ${spaceError}`;

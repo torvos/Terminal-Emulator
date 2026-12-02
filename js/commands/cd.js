@@ -56,6 +56,14 @@ registerCommand("cd", {
                 exitCode: EXIT_FAILURE
             };
         }
+        // Entering a directory needs "x" on it.
+        if (!terminal.fs.permits(node, "x")) {
+            return {
+                stdout: "",
+                stderr: `cd: permission denied: ${target}`,
+                exitCode: EXIT_FAILURE
+            };
+        }
         node.accessed = Date.now();
         terminal.cwd = terminal.fs.getFullPath(target, terminal.cwd);
         terminal.renderPrompt();

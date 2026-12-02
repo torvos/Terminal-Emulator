@@ -63,11 +63,21 @@ registerCommand("du", {
                 return 0;
             }
             if (!terminal.fs.isDirectory(node)) {
-                const bytes = new TextEncoder().encode(terminal.fs.readContent(node)).length;
-                return allocated(bytes);
+                // A file's size is part of what its directory says about
+                // it, not part of its contents - so it needs no "r" on
+                // the file itself (getSize() doesn't read it).
+                return allocated(terminal.fs.getSize(node));
             }
 
             let total = BLOCK;
+            // Adding up what is inside a directory needs "r" and "x" on it.
+            if (!terminal.fs.permits(node, "r") || !terminal.fs.permits(node, "x")) {
+                errors.push(`du: cannot read directory '${display}': Permission denied`);
+                if (emit) {
+                    lines.push(`${formatSize(total)}\t${display}`);
+                }
+                return total;
+            }
             for (const [name, child] of Object.entries(node.children ?? {})) {
                 const childPath = display.endsWith("/") ? display + name : `${display}/${name}`;
                 total += walk(child, childPath, emit);

@@ -72,12 +72,15 @@ test("the site's shortcuts work again immediately afterwards", async () => {
 });
 
 test("rm -rf /home, and replacing home with a file, are repaired too", async () => {
-    assert(isCheeky(await enter("rm -rf /home")), "deleting /home is a wipe");
+    // /home belongs to root, so `rm -rf /home` can't remove /home or the
+    // guest directory in it - but it does empty guest's own directory,
+    // which is a wipe all the same.
+    assert(isCheeky(await enter("rm -rf /home")), "emptying home via /home is a wipe");
     assert(homeHas("resume.md"), "resume.md should be back");
-    // run() executes directly, without the after-command repair, so
-    // these two leave /home as a plain file for the next real command.
-    await run("rm -rf /home");
-    await run("touch /home");
+    // Something no command can do any more, but saved data from before
+    // permissions were enforced could contain: /home replaced by a file.
+    const root = FileSystemAPI.get("/");
+    root.children.home = FileSystemAPI.createFile();
     assertEqual(FileSystemAPI.homeState(), "missing");
     assert(isCheeky(await enter("pwd")), "the next command notices");
     assert(FileSystemAPI.isDirectory(HOME), "home is a directory again");

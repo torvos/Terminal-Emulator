@@ -59,6 +59,66 @@
     }
     bareChildren(FileSystem[ROOT]);
 
+    // ------------------------------------------------------------------
+    // Permissions
+    // ------------------------------------------------------------------
+    // Every node has an owner, a group and a nine-character mode such as
+    // "rwxr-x---" (see `ls -l`, `chmod`). The visitor is always the
+    // user DEFAULT_USER ("guest"), so which three characters apply is
+    // decided the standard way: the first three if guest owns the node,
+    // the middle three if guest is its group, otherwise the last three.
+    // What each letter allows, as on a real Unix system:
+    //
+    //   on a file       r  read its contents
+    //                   w  change its contents
+    //                   x  run it as a script
+    //   on a directory  r  list what is in it
+    //                   w  create, delete or rename entries in it (with x)
+    //                   x  enter it, or reach anything inside it by path
+    //
+    // Deleting or renaming a file depends on the DIRECTORY it is in, not
+    // on the file's own mode - so a read-only file in a writable
+    // directory can still be deleted, exactly as on Unix.
+    //
+    // WHEN they are enforced: only while a command is running. execute()
+    // (js/terminal/execute.js) switches enforcement on around each
+    // command, and the lookups below then throw a PermissionError, which
+    // execute() reports as "cmd: path: Permission denied". The shell's
+    // own housekeeping - restoring a saved session, repairing a wiped
+    // home, syncing with another tab, re-finding the file open in the
+    // editor - runs with enforcement off, because that is the system
+    // maintaining itself, not the visitor acting.
+    //
+    // The older `protected` flag on /bin and /dev (see isProtectedPath()
+    // below) is separate and still applies on top of all this.
+
+    // Thrown by the lookups below while enforcement is on. An ordinary
+    // Error as far as execute() is concerned; its message is ready to
+    // show after the command's name.
+    class PermissionError extends Error {
+        constructor(what) {
+            super(`${what}: Permission denied`);
+            this.name = "PermissionError";
+        }
+    }
+    window.PermissionError = PermissionError;
+
+    // How many commands are running right now (they nest: xargs and
+    // scripts run other commands). Enforcement is on while this is > 0.
+    let enforcing = 0;
+
+    // node -> the path a command last used to look it up, so that an
+    // error raised later, when the node is read or written, can name it.
+    const askedFor = new WeakMap();
+
+    // Whether guest may do `need` ("r", "w" or "x") to this node.
+    function permits(node, need) {
+        if (!node) return false;
+        const mode = typeof node.mode === "string" ? node.mode : "---------";
+        const offset = node.owner === DEFAULT_USER ? 0 : (node.group === DEFAULT_USER ? 3 : 6);
+        return mode[offset + "rwx".indexOf(need)] !== "-";
+    }
+
     // How many levels a node and everything under it span: 1 for a file
     // or an empty directory, 2 for a directory holding files, and so on.
     function treeHeight(root) {
@@ -246,7 +306,12 @@
      *   final (post-symlink) path, or null if any segment doesn't exist or
      *   symlinks recurse too deep (possible loop).
      */
-    function resolvePath(path, depth = 0) {
+    //
+    // `guard` is optional. When one is passed (an object), every directory
+    // the path passes THROUGH must be enterable ("x"); if one is not,
+    // guard.denied is set to true and null is returned. Without a guard
+    // no permissions are checked at all.
+    function resolvePath(path, depth = 0, guard = null) {
         if (depth > 20) {return null;} // guards against symlink loops
         // `path` is always an absolute path by this point (every caller
         // goes through resolveRelativePath() first, which is what turns a
@@ -257,6 +322,10 @@
         let node = FileSystem[ROOT];
         let currentPath = ROOT;
         for (const part of parts) {
+            if (guard && node.type === "dir" && !permits(node, "x")) {
+                guard.denied = true;
+                return null;
+            }
             if (!node.children || !node.children[part]) {return null;}
             node = node.children[part];
             currentPath = currentPath === ROOT
@@ -269,7 +338,7 @@
                         currentPath.substring(0, currentPath.lastIndexOf(ROOT)),
                         node.target
                     );
-                const result = resolvePath(linkTarget, depth + 1);
+                const result = resolvePath(linkTarget, depth + 1, guard);
                 if (!result) {
                     return null;
                 }
@@ -345,15 +414,25 @@
      *   node and the final path segment's name, or null if any ancestor
      *   directory doesn't exist.
      */
-    function getParentDirectory(path) {
+    // `guard` works as in resolvePath(): with one, each directory on the
+    // way down - including the parent itself - must be enterable.
+    function getParentDirectory(path, guard = null) {
         const parts = path.split(ROOT).filter(Boolean);
         if (parts.length === 0) {return null;}
         const name = parts.pop();
         let parent = FileSystem[ROOT];
         for (const part of parts) {
+            if (guard && !permits(parent, "x")) {
+                guard.denied = true;
+                return null;
+            }
             if (!parent.children || !parent.children[part]) {return null;}
             parent = parent.children[part];
             if (parent.type !== "dir") {return null;}
+        }
+        if (guard && !permits(parent, "x")) {
+            guard.denied = true;
+            return null;
         }
         return {parent,name};
     }
@@ -396,6 +475,15 @@
                 return;
             }
             if (!node || !node.children) {
+                return;
+            }
+            // Going any further into this directory needs "x"; matching a
+            // wildcard against its entries also needs "r" to list them.
+            // A directory that doesn't allow it simply matches nothing.
+            if (!permits(node, "x")) {
+                return;
+            }
+            if ((part.includes("*") || part.includes("?")) && !permits(node, "r")) {
                 return;
             }
             if (part.includes("*") || part.includes("?")) {
@@ -460,14 +548,86 @@
         // Returns the resolved node at `path` (following symlinks), or null if not found.
         get(path, cwd = "/") {
             const fullPath = resolveRelativePath(cwd, path);
-            const result = resolvePath(fullPath);
+            const guard = enforcing > 0 ? { denied: false } : null;
+            const result = resolvePath(fullPath, 0, guard);
+            if (guard && guard.denied) {
+                throw new PermissionError(path);
+            }
 
             if (!result || !result.node) {
                 return null;
             }
 
+            askedFor.set(result.node, path);
             return result.node;
-        },    
+        },
+
+        // ---- Permissions (see the "Permissions" comment near the top) ----
+
+        /**
+         * Switches permission enforcement on for the duration of a
+         * command. Calls nest; each must be matched by endCommand()
+         * (use try/finally).
+         */
+        beginCommand() {
+            enforcing++;
+        },
+        endCommand() {
+            enforcing = Math.max(0, enforcing - 1);
+        },
+
+        /**
+         * Whether guest may do `need` to a node, going by its mode alone.
+         * @param {Object} node
+         * @param {"r"|"w"|"x"} need
+         * @returns {boolean}
+         */
+        permits(node, need) {
+            return permits(node, need);
+        },
+
+        /**
+         * Throws a PermissionError unless guest may do `need` to `node`.
+         * For commands to call before doing something the lookups can't
+         * check for them - listing a directory, entering one.
+         * @param {Object} node
+         * @param {"r"|"w"|"x"} need
+         * @param {string} label - What to call it in the error message.
+         */
+        requireAccess(node, need, label) {
+            if (!permits(node, need)) {
+                throw new PermissionError(label);
+            }
+        },
+
+        /**
+         * A yes/no check that never throws, for the shell's own use (Tab
+         * completion, script tests like `[ -r file ]`): can `path` be
+         * reached, and does guest have `need` on what is there?
+         * @param {string} path
+         * @param {string} cwd
+         * @param {"r"|"w"|"x"|null} [need] - null just tests reachability.
+         * @returns {boolean}
+         */
+        access(path, cwd = "/", need = null) {
+            const guard = { denied: false };
+            const result = resolvePath(resolveRelativePath(cwd, path), 0, guard);
+            if (guard.denied || !result || !result.node) {
+                return false;
+            }
+            return need === null || permits(result.node, need);
+        },
+
+        /**
+         * Checks that entries may be removed from (or renamed out of) the
+         * directory `parent`: that needs "w" and "x" on the directory.
+         * @param {Object} parent - The directory node.
+         * @returns {string|null} null if allowed, otherwise "Permission denied".
+         */
+        checkRemove(parent) {
+            return permits(parent, "w") && permits(parent, "x") ? null : "Permission denied";
+        },
+
 
         // Normalizes `path` (relative or absolute) into an absolute path string.
         getFullPath(path, cwd = "/") {
@@ -570,6 +730,11 @@
 
             if (!node) return "";
 
+            // While a command is running, reading needs "r" on the file.
+            if (enforcing > 0 && !permits(node, "r")) {
+                throw new PermissionError(askedFor.get(node) ?? "file");
+            }
+
             if (node.type === "device") {
                 const device = window.FileDevices?.[node.device];
                 return device ? device.read() : "";
@@ -599,6 +764,11 @@
                 : pathOrNode;
 
             if (!node) return false;
+
+            // While a command is running, writing needs "w" on the file.
+            if (enforcing > 0 && !permits(node, "w")) {
+                throw new PermissionError(askedFor.get(node) ?? "file");
+            }
 
             if (node.type === "device") {
                 const device = window.FileDevices?.[node.device];
@@ -650,13 +820,26 @@
         // Resolves `path` and returns the full {node, path} result (symlinks followed).
         resolve(path, cwd = "/") {
             const fullPath = resolveRelativePath(cwd, path);
-            return resolvePath(fullPath);
+            const guard = enforcing > 0 ? { denied: false } : null;
+            const result = resolvePath(fullPath, 0, guard);
+            if (guard && guard.denied) {
+                throw new PermissionError(path);
+            }
+            if (result && result.node) {
+                askedFor.set(result.node, path);
+            }
+            return result;
         },
         
         // Returns {parent, name} for the parent directory node/basename of `path`.
         getParent(path, cwd = "/") {
             const fullPath = resolveRelativePath(cwd, path);
-            return getParentDirectory(fullPath);
+            const guard = enforcing > 0 ? { denied: false } : null;
+            const result = getParentDirectory(fullPath, guard);
+            if (guard && guard.denied) {
+                throw new PermissionError(path);
+            }
+            return result;
         },
 
         createFile(hidden = false) {
@@ -784,7 +967,12 @@
          * @returns {string|null} null if fine, otherwise an error message.
          */
         checkMove(name, node, parent) {
-            return this.checkName(name) ?? this.checkDepth(parent, node);
+            const nameError = this.checkName(name);
+            if (nameError) return nameError;
+            if (!permits(parent, "w") || !permits(parent, "x")) {
+                return "Permission denied";
+            }
+            return this.checkDepth(parent, node);
         },
 
         /**
@@ -816,6 +1004,10 @@
             const nameError = this.checkName(name);
             if (nameError) return nameError;
             if (parent) {
+                // Adding an entry to a directory needs "w" and "x" on it.
+                if (!permits(parent, "w") || !permits(parent, "x")) {
+                    return "Permission denied";
+                }
                 const depthError = this.checkDepth(parent, node);
                 if (depthError) return depthError;
             }

@@ -103,6 +103,15 @@ registerCommand("ls", {
          *   (used to build child paths for recursive listings).
          */
         function listDirectory(dirNode, dirPath) {
+            // Listing a directory needs "r" on it. (The directory named on
+            // the command line is checked before this is called, and
+            // reported as an error; this covers the ones met on the way
+            // down with -R, which are noted in place and skipped.)
+            if (!terminal.fs.permits(dirNode, "r")) {
+                lines.push(`ls: cannot open directory '${dirPath.replace(/\/$/, "") || "."}': Permission denied`);
+                lineSegments.push(undefined);
+                return;
+            }
             dirNode.accessed = Date.now();
             const children = dirNode.children || {};
             const keys = Object.keys(children);
@@ -233,6 +242,12 @@ registerCommand("ls", {
                     lines.push(label);
                     lineSegments.push([{ text: label, color: colorFor(node) ?? COLOR_STDOUT }]);
                 }
+                continue;
+            }
+
+            // Listing a directory needs "r" on it.
+            if (!terminal.fs.permits(node, "r")) {
+                errors.push(`ls: cannot open directory '${target}': Permission denied`);
                 continue;
             }
 

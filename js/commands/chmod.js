@@ -88,23 +88,33 @@ registerCommand("chmod", {
 
         // Applies the mode change to a node (if the guest user owns it),
         // then recurses into children when -R was passed.
-        function chmodNode(wrapper) {
-            const node = wrapper.node;
-            const fileOwner = node.owner;
-            if (fileOwner === DEFAULT_USER) {
+        // Changes one node's mode, and with -R everything under it.
+        // Only a file's owner may change its mode - and the visitor is
+        // always "guest" - so anything owned by root is refused. Going
+        // into a directory for -R needs "r" and "x" on it, checked AFTER
+        // its own mode has been changed (so `chmod -R u+rwx dir` can
+        // open up a tree that was locked).
+        function chmodNode(node, path) {
+            if (node.owner !== DEFAULT_USER) {
+                funcStderr += `chmod: changing permissions of '${path}': Operation not permitted\n`;
+                funcExitCode = EXIT_FAILURE;
+            } else {
                 applyMode(node);
             }
             if (recursive && terminal.fs.isDirectory(node) && node.children) {
-            for (const child of Object.values(node.children)) {
-                    chmodNode({
-                        node: child
-                    });
+                if (!terminal.fs.permits(node, "r") || !terminal.fs.permits(node, "x")) {
+                    if (Object.keys(node.children).length > 0) {
+                        funcStderr += `chmod: cannot read directory '${path}': Permission denied\n`;
+                        funcExitCode = EXIT_FAILURE;
+                    }
+                    return;
+                }
+                for (const [name, child] of Object.entries(node.children)) {
+                    chmodNode(child, `${path.replace(/\/$/, "")}/${name}`);
                 }
             }
         }
 
-        // Process each target path, collecting per-path errors rather than
-        // bailing out entirely on the first failure
         for (const path of paths) {
             const node = terminal.fs.get(path, terminal.cwd);
             if (!node) {
@@ -121,7 +131,7 @@ registerCommand("chmod", {
                 funcExitCode = EXIT_FAILURE;
                 continue;
             }
-            chmodNode({node});
+            chmodNode(node, path);
         }
 
         return {

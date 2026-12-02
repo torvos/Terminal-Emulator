@@ -80,7 +80,7 @@ Object.assign(TerminalEngine.prototype, {
     /**
      * Sets the editor's one-line header, and keeps the touch toolbar's
      * exit button label in step with it.
-     * @param {"saved"|"save-failed"|"save-failed-missing"|"confirm-discard"|null} notice - What
+     * @param {"saved"|"save-failed"|"save-failed-readonly"|"save-failed-missing"|"confirm-discard"|null} notice - What
      *   to tell the user, or null for the normal header (key hints only).
      */
     setEditorNotice(notice) {
@@ -95,6 +95,9 @@ Object.assign(TerminalEngine.prototype, {
                 // Too big for the filesystem's size limits (see FS_MAX_*
                 // in constants.js).
                 text = `Editing: ${path} | NOT SAVED: No space left on device - shorten the file and save again | Esc Exit without saving`;
+                break;
+            case "save-failed-readonly":
+                text = `Editing: ${path} | NOT SAVED: Permission denied - this file is read-only (chmod u+w to change that) | Esc Exit without saving`;
                 break;
             case "save-failed-missing":
                 // The folder this file was in no longer exists (deleted
@@ -168,6 +171,14 @@ Object.assign(TerminalEngine.prototype, {
             return false;
         }
         this.editor.node = node;
+
+        // Saving changes the file, which needs "w" on it. (Checked here
+        // directly: permissions are otherwise only enforced while a
+        // command is running, and a save happens later, from a key press.)
+        if (!this.fs.permits(node, "w")) {
+            this.setEditorNotice("save-failed-readonly");
+            return false;
+        }
 
         const wrote = this.fs.writeContent(this.editor.node, this.editorEl.value);
         if (!wrote) {

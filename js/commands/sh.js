@@ -303,11 +303,24 @@
 
         if (tokens.length === 2) {
             const [op, operand] = tokens;
-            const node = terminal.fs.get(operand, terminal.cwd);
+            // A test asks a question; it must never fail the script. A
+            // path that can't even be reached (a directory on the way
+            // doesn't allow it) simply isn't there as far as the test is
+            // concerned, as in a real shell.
+            let node = null;
+            try {
+                node = terminal.fs.get(operand, terminal.cwd);
+            } catch (err) {
+                if (!(err instanceof PermissionError)) throw err;
+            }
             switch (op) {
                 case "-f": return !!node && terminal.fs.isFile(node);
                 case "-d": return !!node && terminal.fs.isDirectory(node);
                 case "-e": return !!node;
+                // Whether the file's mode lets guest read / write / run it
+                case "-r": return !!node && terminal.fs.permits(node, "r");
+                case "-w": return !!node && terminal.fs.permits(node, "w");
+                case "-x": return !!node && terminal.fs.permits(node, "x");
                 case "-z": return operand.length === 0;
                 case "-n": return operand.length > 0;
                 default: return false;
@@ -566,7 +579,7 @@
     registerCommand("sh", {
         name: "Execute commands from a script file.",
         synopsis: "sh [OPTIONS] SCRIPT [ARGS...]",
-        description: "Read the specified file and execute it as a shell script, in order, as if it had been typed at the prompt. Lines beginning with '#' are treated as comments and skipped. Positional parameters ($0, $1.., $@, $#) are available based on ARGS, and $? holds the exit code of the last command run. Supports variable assignment (NAME=value), $((arithmetic)) expansion, if/elif/else/fi, for/in/do/done and while/do/done loops, break/continue, exit, and POSIX-style [ ] test expressions.",
+        description: "Read the specified file and execute it as a shell script, in order, as if it had been typed at the prompt. Lines beginning with '#' are treated as comments and skipped. Positional parameters ($0, $1.., $@, $#) are available based on ARGS, and $? holds the exit code of the last command run. Supports variable assignment (NAME=value), $((arithmetic)) expansion, if/elif/else/fi, for/in/do/done and while/do/done loops, break/continue, exit, and POSIX-style [ ] test expressions (including -e -f -d and -r -w -x).",
         options: [
             "-x    Print each command to standard output before it is executed."
         ],
@@ -653,8 +666,7 @@
             }
 
             // Check the owner-execute bit (3rd char of the 9-char mode string)
-            const mode = node.mode || "";
-            const ownerExecutable = mode[2] === "x";
+            const ownerExecutable = terminal.fs.permits(node, "x");
             if (!ownerExecutable) {
                 return {
                     stdout: "",

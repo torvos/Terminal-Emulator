@@ -962,6 +962,12 @@ Object.assign(TerminalEngine.prototype, {
             return [];
         }
 
+        // Completion lists a directory, so it needs what `ls` needs:
+        // the directory must be reachable and readable.
+        if (!this.fs.access(directory, ROOT, "r")) {
+            return [];
+        }
+
         return Object.keys(node.children)
             .filter(name => name.startsWith(prefix))
             // Like a real shell, hidden (dot) files are only offered once

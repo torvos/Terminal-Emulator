@@ -53,6 +53,10 @@ registerCommand("rmdir", {
                 if (!result) {
                     return `rmdir: directory ${target} not found`;
                 }
+                // Removing an entry needs "w" and "x" on the directory it is in.
+                if (terminal.fs.checkRemove(result.parent)) {
+                    return `rmdir: failed to remove ${target}: Permission denied`;
+                }
                 result.parent.modified = Date.now();
                 delete result.parent.children[result.name];
                 return null;

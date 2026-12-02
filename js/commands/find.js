@@ -114,6 +114,8 @@ registerCommand("find", {
         // Recursively walks `node`, appending a line for every child that
         // passes the type/name filters, then descending into subdirectories
         // (as long as maxDepth allows).
+        const denied = []; // directories that couldn't be searched
+
         function walk(node, path = terminal.cwd, depth = 1) {
             if(path === "/"){
                 path = "";
@@ -121,6 +123,13 @@ registerCommand("find", {
             let output = "";
             let segments = [];
             if (depth > maxDepth || !node.children) {
+                return { text: output, segments };
+            }
+            // Looking inside a directory needs "r" (to list it) and "x"
+            // (to go in). One that doesn't allow it is reported and
+            // skipped; the search carries on everywhere else.
+            if (!terminal.fs.permits(node, "r") || !terminal.fs.permits(node, "x")) {
+                denied.push(`find: '${path || "/"}': Permission denied`);
                 return { text: output, segments };
             }
             let keys = Object.keys(node.children);
@@ -155,8 +164,8 @@ registerCommand("find", {
         return {
             stdout: fullText.replace(/\r?\n$/, ""),
             stdoutSegments: fullSegments.map(seg => [seg]),
-            stderr: "",
-            exitCode: EXIT_SUCCESS
+            stderr: denied.join("\n"),
+            exitCode: denied.length ? EXIT_FAILURE : EXIT_SUCCESS
         };
     }
 });

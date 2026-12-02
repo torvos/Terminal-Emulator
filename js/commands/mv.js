@@ -83,6 +83,13 @@ registerCommand("mv", {
 
             const srcNode = src.parent.children[src.name];
 
+            // Moving something takes it out of the directory it is in,
+            // which needs "w" and "x" on that directory. (The same is
+            // checked for the destination directory by checkMove() below.)
+            if (terminal.fs.checkRemove(src.parent)) {
+                return `mv: cannot move '${source}': Permission denied`;
+            }
+
             // Refuse to move a directory to a location inside itself (or
             // inside one of its own descendants). Without this check,
             // re-parenting the same live node object into its own subtree

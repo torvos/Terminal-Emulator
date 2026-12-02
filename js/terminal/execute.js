@@ -58,24 +58,22 @@ Object.assign(TerminalEngine.prototype, {
                                        // stdoutRedirect.target/stderrRedirect.target from
                                        // this SAME object) also gets the restored value
             if (redirect.operator === "<") {
-                const node = this.fs.get(target, this.cwd);
-                if (!node || (!this.fs.isFile(node) && !this.fs.isDevice(node))) {
-                    error = `${target}: No such file`;
-                } else if (
-                    // Reading a protected, non-device file (e.g. /bin/ls)
-                    // is blocked - reading an existing device (e.g.
-                    // /dev/random) is exactly what it's there for.
-                    this.fs.isProtected(target, this.cwd) && !this.fs.isDevice(node)
-                ) {
-                    error = `${target}: Permission denied`;
+                // Reading the file is subject to its permissions, the
+                // same as if a command opened it (see readForRedirect()).
+                const read = this.readForRedirect(target);
+                if (read.error) {
+                    error = read.error;
                 } else {
-                    stdin = this.fs.readContent(node);
+                    stdin = read.content;
                 }
             } else {
                 const isAppend = redirect.operator === ">>" || redirect.operator === "2>>";
                 const setupResult = this.writeRedirect(target, "", isAppend);
                 if (typeof setupResult === "string") {
-                    error = setupResult;
+                    // Say which file, when the reason is its permissions
+                    error = setupResult === "Permission denied"
+                        ? `${target}: Permission denied`
+                        : setupResult;
                 } else if (redirect.operator === ">" || redirect.operator === ">>") {
                     stdoutRedirect = redirect;
                 } else {
@@ -543,6 +541,13 @@ Object.assign(TerminalEngine.prototype, {
                         }
                         else if (command?.execute) {
                             // Registered built-in command - run its execute() handler
+                            // File permissions are enforced for as long as
+                            // the command runs: a lookup or read it isn't
+                            // allowed throws a PermissionError, which the
+                            // catch below reports as "cmd: path:
+                            // Permission denied". See the "Permissions"
+                            // comment in js/filesystem/fileapi.js.
+                            this.fs.beginCommand();
                             try {
                                 result = await command.execute(
                                     this,
@@ -558,6 +563,8 @@ Object.assign(TerminalEngine.prototype, {
                                     stderr: `${cmd}: ${err.message}`,
                                     exitCode: EXIT_FAILURE
                                 };
+                            } finally {
+                                this.fs.endCommand();
                             }
                             // Commands that can write to the virtual filesystem
                             // (rm, mv, cp, mkdir, ...) declare `mutatesFilesystem: true`
@@ -573,6 +580,7 @@ Object.assign(TerminalEngine.prototype, {
                         else if (cmd.includes("/")) {
                             // Not a built-in, but looks like a path (e.g. "./script.sh")
                             // - try to run it as a shell script via the `sh` command
+                            this.fs.beginCommand(); // permissions apply, as above
                             try {
                                 result = await window.Commands.sh.runScript(
                                     this,
@@ -589,6 +597,8 @@ Object.assign(TerminalEngine.prototype, {
                                     stderr: `${cmd}: ${err.message}`,
                                     exitCode: EXIT_FAILURE
                                 };
+                            } finally {
+                                this.fs.endCommand();
                             }
                         }
                         else {
@@ -777,6 +787,57 @@ Object.assign(TerminalEngine.prototype, {
      * @returns {true|string} true on success, or an error message string on failure.
      */
     writeRedirect(path, text, append = false) {
+        // A redirect is the shell opening a file on the command's behalf,
+        // so file permissions apply to it exactly as they do inside a
+        // command; a refusal comes back as this function's usual error
+        // string. (The body is in writeRedirectUnchecked() below.)
+        this.fs.beginCommand();
+        try {
+            return this.writeRedirectUnchecked(path, text, append);
+        } catch (err) {
+            if (err instanceof PermissionError) {
+                // Like this function's other errors, without the path -
+                // callers add it (tee) or it is obvious from the line.
+                return "Permission denied";
+            }
+            throw err;
+        } finally {
+            this.fs.endCommand();
+        }
+    },
+
+    /**
+     * Reads the file named by a `< file` redirect.
+     * @param {string} target - The path as written on the command line.
+     * @returns {{content?: string, error?: string}} The file's text, or
+     *   the reason it couldn't be read.
+     */
+    readForRedirect(target) {
+        this.fs.beginCommand(); // permissions apply, as in writeRedirect()
+        try {
+            const node = this.fs.get(target, this.cwd);
+            if (!node || (!this.fs.isFile(node) && !this.fs.isDevice(node))) {
+                return { error: `${target}: No such file` };
+            }
+            // Reading a protected, non-device file (e.g. /bin/ls) is
+            // blocked - reading an existing device (e.g. /dev/random) is
+            // exactly what it's there for.
+            if (this.fs.isProtected(target, this.cwd) && !this.fs.isDevice(node)) {
+                return { error: `${target}: Permission denied` };
+            }
+            return { content: this.fs.readContent(node) };
+        } catch (err) {
+            if (err instanceof PermissionError) {
+                return { error: err.message };
+            }
+            throw err;
+        } finally {
+            this.fs.endCommand();
+        }
+    },
+
+    // The work of writeRedirect(), without the permission wrapper.
+    writeRedirectUnchecked(path, text, append = false) {
         let node = this.fs.get(path, this.cwd);
 
         if (!node) {
@@ -852,6 +913,10 @@ Object.assign(TerminalEngine.prototype, {
         }
         if (!this.fs.isDirectory(node)) {
             return `cd: ${path}: Not a directory`;
+        }
+        // Entering a directory needs "x" on it.
+        if (!this.fs.permits(node, "x")) {
+            return `cd: ${path}: Permission denied`;
         }
         // Keep the logical (as-typed) path rather than the symlink's
         // resolved target - matches a real shell's default `cd` (without
