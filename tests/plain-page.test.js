@@ -78,6 +78,36 @@ test("there is a no-JavaScript message that links to the plain version", async (
     assertIncludes(noscript[1], 'href="plain.html"');
 });
 
+test("both pages carry a content security policy that allows no inline or outside code", async () => {
+    for (const file of ["index.html", "plain.html"]) {
+        // (comments removed first: the one explaining the policy mentions tags by name)
+        const html = readFile(file).replace(/<!--[\s\S]*?-->/g, "");
+        const policy = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+        assert(policy, `${file} should have a Content-Security-Policy`);
+        assertIncludes(policy[1], "default-src 'none'");
+        assertIncludes(policy[1], "base-uri 'none'");
+        assert(!/unsafe-inline|unsafe-eval|\*|https?:|data:|blob:/.test(policy[1]), `${file}: policy must not open any of these up`);
+        // it has to come before anything it governs
+        const at = html.indexOf(policy[0]);
+        for (const governed of ["<script", "<link rel=\"stylesheet\"", "<style"]) {
+            const first = html.indexOf(governed);
+            assert(first === -1 || first > at, `${file}: the policy must come before ${governed}`);
+        }
+    }
+    assertIncludes(readFile("index.html").match(/Content-Security-Policy" content="([^"]+)"/)[1], "script-src 'self'");
+});
+
+test("index.html has nothing a strict policy would block: no inline script, style or handlers", async () => {
+    const html = readFile("index.html").replace(/<!--[\s\S]*?-->/g, "");
+    assert(!/<script(?![^>]*\ssrc=)[^>]*>/i.test(html), "no inline <script>");
+    assert(!/<style/i.test(html), "no <style> block");
+    assert(!/\sstyle=/i.test(html), "no style attributes");
+    assert(!/\son[a-z]+=/i.test(html), "no inline event handlers");
+    for (const src of [...html.matchAll(/<(?:script|link)[^>]*\s(?:src|href)="([^"]+)"/g)].map((m) => m[1])) {
+        assert(!/^(https?:)?\/\//.test(src) || src.startsWith("https://torvos.ca/"), `loaded from another site: ${src}`);
+    }
+});
+
 test("the prompt line has no stray whitespace between its tags (it would be displayed)", async () => {
     for (const file of ["index.html", "test.html"]) {
         const html = readFile(file);

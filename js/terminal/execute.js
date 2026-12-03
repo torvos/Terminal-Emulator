@@ -236,7 +236,10 @@ Object.assign(TerminalEngine.prototype, {
 
         // Expand aliases (e.g. "ll" -> "ls -la") and brace patterns
         // (e.g. "echo {a,b}" -> two commands to run: "echo a", "echo b")
-        input = this.expandAlias(input);
+        // (options.noAlias: see handleEnter()'s fromLink in input.js)
+        if (options.noAlias !== true) {
+            input = this.expandAlias(input);
+        }
         let expandedCommands;
         try {
             expandedCommands = this.expandBraces(input);

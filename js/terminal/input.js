@@ -677,7 +677,12 @@ Object.assign(TerminalEngine.prototype, {
         return error ? { error } : { text: result };
     },
 
-    async handleEnter() {
+    async handleEnter({ fromLink = false } = {}) {
+        // `fromLink` is true only for the command taken from a `?run=`
+        // page address (see parseRunLink() in core.js). Such a command is
+        // run WITHOUT alias expansion, so it is always the real `cat` or
+        // `more` that runs, whatever aliases this browser has saved.
+
         // One command at a time: Enter does nothing while the previous
         // command is still running.
         if (this.busy) {
@@ -740,7 +745,7 @@ Object.assign(TerminalEngine.prototype, {
                     this.busy = true;
                     this.interruptRequested = false;
                     try {
-                        await this.execute(input);
+                        await this.execute(input, { noAlias: fromLink });
                     } catch (err) {
                         if (err instanceof TerminalInterrupt) {
                             // Ctrl+C: the command has stopped

@@ -2,6 +2,34 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <!--
+        Content-Security-Policy: tells the browser what this page is
+        allowed to load and run, so that even if some bug ever let a
+        visitor-supplied string reach the page as markup or script, the
+        browser would refuse to act on it. It has to come before anything
+        it governs, which is why it sits at the very top.
+
+          default-src 'none'   nothing may be loaded unless listed below
+          script-src  'self'   scripts only from this site's own files -
+                               no inline <script>, no eval, no other sites
+          style-src   'self'   stylesheets only from this site's own files
+                               (colours set from JavaScript still work;
+                               style="..." attributes in HTML would not)
+          img-src     'self'   images (the favicon) only from this site
+          worker-src  'self'   the background worker in js/regex-worker.js
+          connect-src 'none'   the page makes no network requests at all
+          base-uri    'none'   no <base> tag can redirect relative links
+          form-action 'none'   no form can be submitted anywhere
+
+        If you add something new to the page - a web font, an analytics
+        script, an image from another site - it will be blocked until it
+        is allowed here, and the browser's console will say so.
+
+        One thing this cannot do from a <meta> tag is stop other sites
+        from showing this page inside a frame (frame-ancestors only works
+        as a real HTTP header, which GitHub Pages doesn't let you set).
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Torvos.ca</title>
     <meta name="description" content="Torvos Personal Infrastructure - an interactive terminal with my resume, background in cloud architecture and cybersecurity, and contact details.">

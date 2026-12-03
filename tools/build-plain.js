@@ -154,6 +154,8 @@ function build() {
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <!-- This page is only text, links and one stylesheet; the policy says so. (See index.html for what each part means.) -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>${SITE_NAME} - plain version</title>
     <meta name="description" content="Plain HTML version of ${SITE_NAME}: about this site, resume and contact details.">

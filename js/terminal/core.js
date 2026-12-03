@@ -364,19 +364,76 @@ class TerminalEngine {
         this.saveSettings({ forceFs: true });
         this.hiddenInput.focus();
 
-        // `?run=<command>` lets a URL auto-type and auto-execute a command
-        // on load. This is deliberately the LAST step of booting, and is
-        // awaited: the command runs exactly as if it had been typed at the
+        // `?run=cat FILE` / `?run=more FILE` in the page address shows a
+        // file as soon as the page has loaded - a way to hand someone a
+        // link straight to, say, contact.md without them needing to know
+        // any commands. Nothing else is accepted: see parseRunLink().
+        //
+        // This is deliberately the LAST step of booting, and is awaited:
+        // the command runs exactly as if it had been typed at the
         // finished prompt, with the pager size, prompt and boot-time save
         // above already in place, and init() only resolves once the
         // command has finished (handleEnter() does its own save then).
         if (params.has("run")) {
-            const command = params.get("run");
-            this.currentInput = command;
-            this.cursorPos = command.length;
-            this.renderInput();
-            await this.handleEnter();
+            const command = this.parseRunLink(params.get("run"));
+            if (command) {
+                this.currentInput = command;
+                this.cursorPos = command.length;
+                this.renderInput();
+                await this.handleEnter({ fromLink: true });
+            } else {
+                this.write(
+                    "[INFO] The link that brought you here asked to run a command, which was ignored: links may only show a file ('cat FILE' or 'more FILE').",
+                    {color: COLOR_STDOUT}
+                );
+            }
         }
+    }
+
+    /**
+     * Decides what, if anything, a `?run=` value in the page address is
+     * allowed to do. The address of a page is controlled by whoever made
+     * the link, not by the visitor - so it is treated as untrusted, and
+     * the only thing it may ask for is to SHOW ONE FILE:
+     *
+     *     cat FILE        or        more FILE
+     *
+     * where FILE is a plain path made of letters, digits and . _ - /
+     * (optionally starting with ~/). Anything else is refused outright:
+     * other commands, options, a second argument, and every character
+     * the shell gives meaning to - spaces in the path, quotes, $ ` ; | &
+     * < > * ? ! { } ( ) \ and so on. There is deliberately no attempt to
+     * "clean up" a value that doesn't fit; it is simply not run.
+     *
+     * Both commands only read, so a link can never change, create or
+     * delete anything, and can't start something that doesn't end.
+     *
+     * A relative path is taken from the home directory (not from
+     * wherever a returning visitor last left their terminal), so
+     * `?run=cat contact.md` works for everyone.
+     *
+     * @param {*} value - The raw `run` parameter.
+     * @returns {string|null} The exact command to run, or null to run nothing.
+     */
+    parseRunLink(value) {
+        if (typeof value !== "string" || value.length > 300) {
+            return null;
+        }
+        const match = /^(cat|more)[ \t]+((?:~\/|\/)?[A-Za-z0-9._\/-]{1,200})$/.exec(value.trim());
+        if (!match) {
+            return null;
+        }
+        const command = match[1];
+        let path = match[2];
+        if (path.startsWith("-")) {
+            return null; // would be read as an option, not a file
+        }
+        if (path.startsWith("~/")) {
+            path = `${HOME}/${path.slice(2)}`;
+        } else if (!path.startsWith(ROOT)) {
+            path = `${HOME}/${path}`;
+        }
+        return `${command} ${path}`;
     }
 
     /**
