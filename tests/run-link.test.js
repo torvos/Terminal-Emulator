@@ -37,6 +37,25 @@ test("the intended use: a link to a file", async () => {
     assertEqual(link("  cat   contact.md  "), `cat ${HOME}/contact.md`);
 });
 
+test("the site's shortcuts work as links: ?run=resume, about, contact", async () => {
+    assertEqual(link("resume"), `cat ${HOME}/resume.md`);
+    assertEqual(link("about"), `cat ${HOME}/readme.md`);
+    assertEqual(link(" contact "), `cat ${HOME}/contact.md`);
+    const printed = await followLink("contact");
+    assert(printed.some((line) => line.includes("contact@torvos.ca")), "contact.md should be shown");
+});
+
+test("only built-in shortcuts that show a file count - never this browser's own aliases", async () => {
+    assertEqual(link("ll"), null);           // a built-in shortcut, but it runs ls
+    assertEqual(link("cd.."), null);
+    terminal.aliases = { ...DEFAULT_ALIASES, mine: "cat contact.md", resume: "rm -rf ~" };
+    assertEqual(link("mine"), null);          // a visitor's alias is not a link shortcut
+    assertEqual(link("resume"), `cat ${HOME}/resume.md`); // the built-in meaning, not the saved one
+    for (const name of ["Resume", "RESUME", "resume.md", "resume x", "constructor", "__proto__", "toString"]) {
+        assertEqual(link(name), null);
+    }
+});
+
 test("a relative path is taken from home, wherever the visitor's terminal was left", async () => {
     await run("cd /bin");
     const printed = await followLink("cat contact.md");

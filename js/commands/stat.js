@@ -90,6 +90,20 @@ registerCommand("stat", {
 
                     if (recursive && terminal.fs.isDirectory(item) && item.children) {
 
+                        // Going into a directory needs "r" (to list what is
+                        // in it) and "x" (to reach it) - the same rule
+                        // `ls -R`, `find` and `du` follow. A directory that
+                        // doesn't allow it is reported and skipped; its own
+                        // details (printed above) come from its parent, so
+                        // they are still shown.
+                        if (!terminal.fs.permits(item, "r") || !terminal.fs.permits(item, "x")) {
+                            if (Object.keys(item.children).length > 0) {
+                                funcStderr += `stat: cannot read directory '${path}': Permission denied\n`;
+                                funcExitCode = EXIT_FAILURE;
+                            }
+                            return;
+                        }
+
                         for (const [childName, childNode] of Object.entries(item.children)) {
 
                             walkStat(

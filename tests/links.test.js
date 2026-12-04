@@ -90,6 +90,26 @@ test("the visible text is always exactly the input", async () => {
     }
 });
 
+test("long unbroken text is scanned quickly (it used to take seconds to minutes)", async () => {
+    for (const text of ["a".repeat(250000), "1".repeat(300000), "x".repeat(200000) + "@b.co",
+                        "a@" + "b".repeat(200000), "a@" + "b.".repeat(100000), "a.".repeat(100000) + "@x.co"]) {
+        const started = Date.now();
+        terminal.findLinks(text);
+        const took = Date.now() - started;
+        assert(took < 200, `${text.length} characters took ${took} ms`);
+    }
+});
+
+test("ordinary addresses are still found, and an over-long one is not", async () => {
+    const found = (text) => terminal.findLinks(text).filter((p) => p.type !== "text").map((p) => p.text);
+    assertEqual(found("first.last+tag@sub.example.co.uk").join(), "first.last+tag@sub.example.co.uk");
+    assertEqual(found("see (bob@example.com).").join(), "bob@example.com");
+    assertEqual(found("x@y.museum").join(), "x@y.museum");
+    // more than 64 characters before the @ is not an address - and no
+    // part of the word is linked either
+    assertEqual(found("a".repeat(65) + "@example.com").length, 0);
+});
+
 test("email hrefs are percent-encoded", async () => {
     assertEqual(terminal.findLinks("50%off@shop.example")[0].href, "mailto:50%25off@shop.example");
 });

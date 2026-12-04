@@ -142,6 +142,11 @@ test("ls, tree, find, du, Tab completion and wildcards all respect it", async ()
     assertIncludes((await run("du")).stdout, "Permission denied");
     assertIncludes(await out("ls -R"), "cannot open directory");
     assertEqual(await out("echo p/*"), "p/*");              // the wildcard matches nothing
+    const stats = await run("stat -R p");
+    assertEqual(stats.exitCode, 1);
+    assertIncludes(stats.stdout, "File: p");                 // p's own details come from its parent
+    assertIncludes(stats.stdout, "stat: cannot read directory 'p': Permission denied");
+    assert(!stats.stdout.includes("p/sub"), "stat -R must not show what is inside");
     assertEqual(terminal.findPathMatches("p/").length, 0);  // Tab offers nothing
     await run("chmod 700 p");
     assertEqual(terminal.findPathMatches("p/").length, 2);

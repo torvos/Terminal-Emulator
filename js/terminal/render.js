@@ -222,7 +222,19 @@ Object.assign(TerminalEngine.prototype, {
         // Group 1: a URL. Stops at whitespace and at the characters that
         // can't appear raw in a URL and usually delimit one in prose.
         // Group 2: an email address (same shape as before).
-        const pattern = /\b(https?:\/\/[^\s<>"`]+)|([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9])/gi;
+        //
+        // The email part is written with LIMITS on every repeat (at most
+        // 64 characters before the @, 63 per domain label, 10 labels, a
+        // 2-24 letter ending) and must start where a word starts. Without
+        // them, a long unbroken run of letters or digits (say, a
+        // 100,000-character line from `seq -s ""`) made the search try
+        // every starting position and scan to the end of the run from
+        // each one - time that grew with the SQUARE of the line's length,
+        // freezing the page for seconds or minutes with no way to stop it.
+        // With them, the work per position is bounded and the whole scan
+        // stays proportional to the length of the line. The limits are
+        // the ones real addresses have anyway.
+        const pattern = /\b(https?:\/\/[^\s<>"`]+)|(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,10}\.[A-Za-z]{2,24})(?![A-Za-z0-9])/gi;
 
         const CLOSERS = { ")": "(", "]": "[", "}": "{" };
         const count = (str, ch) => str.split(ch).length - 1;

@@ -383,7 +383,7 @@ class TerminalEngine {
                 await this.handleEnter({ fromLink: true });
             } else {
                 this.write(
-                    "[INFO] The link that brought you here asked to run a command, which was ignored: links may only show a file ('cat FILE' or 'more FILE').",
+                    "[INFO] The link that brought you here asked to run a command, which was ignored: links may only show a file ('cat FILE', 'more FILE', 'resume', 'about' or 'contact').",
                     {color: COLOR_STDOUT}
                 );
             }
@@ -397,6 +397,9 @@ class TerminalEngine {
      * the only thing it may ask for is to SHOW ONE FILE:
      *
      *     cat FILE        or        more FILE
+     *
+     * or one of the site's built-in shortcuts that does exactly that
+     * (resume, about, contact - see below).
      *
      * where FILE is a plain path made of letters, digits and . _ - /
      * (optionally starting with ~/). Anything else is refused outright:
@@ -418,6 +421,21 @@ class TerminalEngine {
     parseRunLink(value) {
         if (typeof value !== "string" || value.length > 300) {
             return null;
+        }
+
+        // The site's built-in shortcuts - `resume`, `about`, `contact` -
+        // are allowed too, so a link can be as simple as ?run=resume.
+        // Each is taken from the built-in list (DEFAULT_ALIASES in
+        // constants.js), NEVER from this browser's saved aliases, and is
+        // only accepted if what it stands for is itself an allowed link
+        // (a `cat` or `more` of one file). So a shortcut that shows a file
+        // works as a link automatically; one like `ll` (ls -la) never does.
+        const name = value.trim();
+        if (Object.prototype.hasOwnProperty.call(DEFAULT_ALIASES, name)) {
+            const expansion = DEFAULT_ALIASES[name];
+            return Object.prototype.hasOwnProperty.call(DEFAULT_ALIASES, expansion.trim())
+                ? null // (can't happen with the built-in list; stops any loop)
+                : this.parseRunLink(expansion);
         }
         const match = /^(cat|more)[ \t]+((?:~\/|\/)?[A-Za-z0-9._\/-]{1,200})$/.exec(value.trim());
         if (!match) {
