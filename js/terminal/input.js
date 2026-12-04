@@ -854,19 +854,19 @@ Object.assign(TerminalEngine.prototype, {
         if (!this.currentInput.trim()) return;
 
         const input = this.currentInput;
-        const before = input.slice(0, this.cursorPos);
-        const after = input.slice(this.cursorPos);
 
-        const wordStart = before.search(/\S*$/);
-        const wordEnd = this.cursorPos + after.match(/^\S*/)[0].length;
+        // The word being completed, read the way the shell will read it:
+        // `my\ no` and `"my no` are both the word `my no`, not `no`. See
+        // shellWordAt() below.
+        const word = this.shellWordAt(input, this.cursorPos);
+        const partial = word.literal;                    // what to match, as the shell sees it
+        const linePrefix = input.slice(0, word.start);   // everything before this word
+        const lineSuffix = input.slice(word.end);        // everything after this word
 
-        const partial = before.slice(wordStart);      // text to match, up to the cursor
-        const linePrefix = input.slice(0, wordStart);  // everything before this word
-        const lineSuffix = input.slice(wordEnd);       // everything after this word
-
-        // Nothing but whitespace before this word -> it's the first word
-        // on the line (a command name), unless it already looks like a path.
-        const isFirstWord = linePrefix.trim() === "";
+        // It is a command name if it is the first word of the line, or the
+        // first word after a | ; & or ( - unless it already looks like a path.
+        const textBefore = linePrefix.trimEnd();
+        const isFirstWord = textBefore === "" || /[|;&(]$/.test(textBefore);
 
         let matches;
         if (isFirstWord && !partial.includes(ROOT)) {
@@ -921,10 +921,131 @@ Object.assign(TerminalEngine.prototype, {
             return;
         }
 
-        this.currentInput = linePrefix + completion + lineSuffix;
-        this.cursorPos = (linePrefix + completion).length;
+        // Put the completed word back on the line, written so the shell
+        // reads it as ONE word: spaces and other special characters are
+        // escaped (or, if the word was started inside quotes, kept inside
+        // them - and the quote is closed once a whole file name is there).
+        const finished = matches.length === 1 && !completion.endsWith(ROOT);
+        const written = this.quoteForShell(completion, word.quote, finished);
+        this.currentInput = linePrefix + written + lineSuffix;
+        this.cursorPos = (linePrefix + written).length;
         this.syncHiddenInput();
         this.renderInput();
+    },
+
+    /**
+     * Finds the shell word that the cursor is in (or at the end of), the
+     * way the shell's own tokenizer would split the line: whitespace and
+     * the operators | ; & < > ( ) separate words, but not when escaped
+     * with a backslash or inside quotes.
+     *
+     * @param {string} line - The whole input line.
+     * @param {number} cursor - The cursor position in it.
+     * @returns {{start: number, end: number, literal: string, quote: string}}
+     *   start/end: where the word is in the line (end may lie past the
+     *     cursor, if the cursor is in the middle of the word);
+     *   literal: the word's text up to the cursor AS THE SHELL WILL SEE IT -
+     *     quotes removed and backslash escapes resolved;
+     *   quote: "'" or '"' if the cursor is inside a quote that was opened
+     *     in this word and not yet closed, otherwise "".
+     */
+    shellWordAt(line, cursor) {
+        const SEPARATORS = "|;&<>()";
+        let start = 0;
+        let literal = "";
+        let quote = "";
+
+        let i = 0;
+        for (; i < cursor; i++) {
+            const ch = line[i];
+            if (quote === "'") {
+                if (ch === "'") quote = "";
+                else literal += ch;
+                continue;
+            }
+            if (quote === '"') {
+                if (ch === '"') { quote = ""; continue; }
+                if (ch === "\\" && i + 1 < cursor && '"\\$`!'.includes(line[i + 1])) {
+                    literal += line[++i];
+                    continue;
+                }
+                literal += ch;
+                continue;
+            }
+            if (ch === "\\") {
+                if (i + 1 < cursor) literal += line[++i]; // the escaped character itself
+                continue;
+            }
+            if (ch === "'" || ch === '"') {
+                quote = ch;
+                continue;
+            }
+            if (/\s/.test(ch) || SEPARATORS.includes(ch)) {
+                start = i + 1;
+                literal = "";
+                continue;
+            }
+            literal += ch;
+        }
+
+        // Where the word ends, if the cursor is in the middle of it.
+        let end = cursor;
+        let q = quote;
+        for (; end < line.length; end++) {
+            const ch = line[end];
+            if (q) {
+                if (ch === q) q = "";
+                else if (q === '"' && ch === "\\") end++;
+                continue;
+            }
+            if (ch === "\\") { end++; continue; }
+            if (ch === "'" || ch === '"') { q = ch; continue; }
+            if (/\s/.test(ch) || SEPARATORS.includes(ch)) break;
+        }
+        end = Math.min(end, line.length);
+
+        return { start, end, literal, quote };
+    },
+
+    /**
+     * Writes `text` so the shell reads it back as exactly that text, in
+     * one word - the reverse of what shellWordAt() reads.
+     *
+     * @param {string} text - The literal text (e.g. a file name).
+     * @param {string} quote - "'" or '"' to write it inside that kind of
+     *   quotes (because the user had started one), or "" to escape the
+     *   special characters with backslashes instead.
+     * @param {boolean} close - Whether to close the quote at the end.
+     * @returns {string}
+     */
+    quoteForShell(text, quote, close) {
+        if (quote === "'") {
+            // Nothing can be escaped inside single quotes: a ' is written
+            // by closing them, adding an escaped ', and reopening. "!" gets
+            // the same treatment, since history expansion (!!, !N) ignores
+            // quotes, as in bash.
+            const body = text.replace(/'/g, "'\\''").replace(/!/g, "'\\!'");
+            return `'${body}${close ? "'" : ""}`;
+        }
+        if (quote === '"') {
+            const body = text.replace(/["\\$`!]/g, "\\$&");
+            return `"${body}${close ? '"' : ""}`;
+        }
+        // No quotes: a backslash before every character the shell would
+        // otherwise act on - spaces, quotes, $, wildcards, operators,
+        // history's "!". A ~ at the very start is left alone when it means
+        // "home" (followed by / or nothing), so ~/notes still completes.
+        let result = "";
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            const homeTilde = ch === "~" && i === 0 && (text.length === 1 || text[1] === "/");
+            if (!homeTilde && /[\s'"\\$`|&;<>()*?[\]{}!~#]/.test(ch)) {
+                result += "\\" + ch;
+            } else {
+                result += ch;
+            }
+        }
+        return result;
     },
 
     /**
