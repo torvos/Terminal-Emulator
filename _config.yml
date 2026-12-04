@@ -3,3 +3,19 @@ description: Slate is a theme for GitHub Pages.
 show_downloads: true
 google_analytics:
 theme: jekyll-theme-slate
+
+# Files and folders that are part of the repository but NOT part of the
+# website. GitHub Pages builds the site with Jekyll, which by default
+# publishes everything here - and, because of the theme above, turns the
+# Markdown files into themed web pages. These are for development only:
+#
+#   README.md, LICENSE   documentation for people reading the code
+#   tools/               the generator for plain.html (run locally)
+#
+# Everything else (index.html, plain.html, css/, js/, the icons and
+# images, robots.txt, sitemap.xml, CNAME) is the site, and is published.
+# If you add another development-only file or folder, list it here too.
+exclude:
+  - README.md
+  - LICENSE
+  - tools/
