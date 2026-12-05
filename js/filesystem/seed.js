@@ -4,6 +4,11 @@
  * corrupted save) restores. Includes a starter /home/guest with a resume,
  * contact info, a readme, and a hidden self-test shell script.
  *
+ * Licence: the resume.md, contact.md and readme.md text below is personal
+ * content, NOT covered by the MIT licence that covers the code - see the
+ * "License" section of README.md. Replace it with your own if you reuse
+ * this project.
+ *
  * Split out of filesystem.js purely because it's a large, self-contained
  * data literal with no logic of its own. It's exposed as a temporary
  * global (loaded by index.html right before filesystem.js) so

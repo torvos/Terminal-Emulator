@@ -244,4 +244,18 @@ which uses an isolated in-memory store so it never touches a saved session.
 
 ## License
 
-Released under the [MIT License](LICENSE).
+The code is released under the [MIT License](LICENSE): you are welcome to
+use, change and share the terminal engine, including for your own site.
+
+The personal content is **not** covered by that licence, and remains
+© Philippe Thibault (Torvos), all rights reserved. That is:
+
+- the text of the résumé, contact details and about page - the starter files
+  `resume.md`, `contact.md` and `readme.md` under `/home/guest` in
+  `js/filesystem/seed.js`;
+- `plain.html`, which is generated from that text;
+- `og-image.png`, the link-preview picture of the site;
+- the name Torvos and the torvos.ca welcome banner.
+
+If you build your own site from this code, replace those with your own (see
+[Making it your own](#making-it-your-own)).
