@@ -704,10 +704,11 @@
             // line with the script's invocation path/arguments.
             function applyPositionalParams(line) {
                 return line
-                    .replace(/\$@/g, scriptArgs.join(" "))
-                    .replace(/\$#/g, String(scriptArgs.length))
-                    .replace(/\$0\b/g, target)
-                    .replace(/\$([1-9])\b/g, (_, n) => scriptArgs[Number(n) - 1] ?? "");
+                    .replace(/\$\{[@*]\}|\$[@*]/g, scriptArgs.join(" "))
+                    .replace(/\$\{#\}|\$#/g, String(scriptArgs.length))
+                    .replace(/\$\{0\}|\$0\b/g, target)
+                    .replace(/\$\{([1-9][0-9]*)\}|\$([1-9])\b/g,
+                        (_, braced, single) => scriptArgs[Number(braced ?? single) - 1] ?? "");
             }
 
             // Preprocess the raw file content into parser-ready logical lines:
