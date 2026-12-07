@@ -724,6 +724,169 @@ Object.assign(TerminalEngine.prototype, {
     },
 
     /**
+     * The value of a variable by name, or undefined if it isn't set.
+     * RANDOM is special, as in bash: a new random number (0-32767) each
+     * time it is used.
+     * @param {string} name
+     * @returns {string|undefined}
+     */
+    variableValue(name) {
+        if (name === "RANDOM") {
+            return String(Math.floor(Math.random() * 32768));
+        }
+        return Object.prototype.hasOwnProperty.call(this.env, name) ? this.env[name] : undefined;
+    },
+
+    /**
+     * The value of one of the shell's special parameters, as typed at the
+     * prompt, or undefined if it is not set:
+     *   $$      this shell's process number (a made-up one, fixed for the tab)
+     *   $?      the exit status of the last command
+     *   $#      how many arguments there are - none at the prompt, so 0
+     *   $0      the shell's name, "bash"
+     *   $1...   the arguments - none at the prompt, so not set
+     *   $@ $*   all the arguments - none, so empty
+     *   $!      the last background job - there are none, so not set
+     * @param {string} name - The character(s) after the "$".
+     * @returns {string|undefined}
+     */
+    specialParameter(name) {
+        switch (name) {
+            case "$":
+                if (this._shellPid === undefined) {
+                    this._shellPid = 1000 + Math.floor(Math.random() * 30000);
+                }
+                return String(this._shellPid);
+            case "?": return String(this.lastExitCode ?? 0);
+            case "#": return "0";
+            case "0": return "bash";
+            case "@":
+            case "*": return "";
+            default: return undefined; // $!, and $1, $2... - not set at the prompt
+        }
+    },
+
+    /**
+     * Given the index just after a "${", finds its closing "}" - skipping
+     * over any "${...}" nested inside it, as in ${A:-${B}}.
+     * @returns {number|null} The index of the "}", or null if there is none.
+     */
+    matchBraceParameterClose(str, start) {
+        let depth = 0;
+        for (let i = start; i < str.length; i++) {
+            if (str[i] === "\\") { i++; continue; }
+            if (str[i] === "$" && str[i + 1] === "{") { depth++; i++; continue; }
+            if (str[i] === "}") {
+                if (depth === 0) return i;
+                depth--;
+            }
+        }
+        return null;
+    },
+
+    /**
+     * Expands what is inside "${...}". Supported, as in bash:
+     *
+     *   ${NAME}            the value
+     *   ${#NAME}           its length, in characters
+     *   ${NAME:-word}      the value, or word if NAME is unset or empty
+     *   ${NAME:=word}      the same, and also sets NAME to word
+     *   ${NAME:+word}      word if NAME is set and not empty, otherwise nothing
+     *   ${NAME:?message}   the value, or stop with message if unset or empty
+     *   ${NAME:offset}     the value from that character on
+     *   ${NAME:offset:len} len characters from there (a negative offset, written
+     *                      with a space - ${NAME: -3} - counts from the end)
+     *
+     * Without the colon (${NAME-word} and so on) "empty" counts as set, and
+     * only a truly unset variable gets the word. NAME may also be one of the
+     * special parameters (${?}, ${#}, ${1}...). The word is only expanded if
+     * it is used, so ${X:-$(cmd)} runs cmd only when X is empty.
+     *
+     * Anything else - including bash forms this shell doesn't have, such as
+     * ${NAME/a/b} - stops the command with "bad substitution", rather than
+     * quietly printing the text as it was typed.
+     *
+     * @param {string} body - The text between "${" and "}".
+     * @returns {Promise<string>} The text to put in its place.
+     * @throws {ShellExpansionError} For ${NAME:?...} and bad substitutions.
+     */
+    async expandBraceParameter(body) {
+        const bad = () => new ShellExpansionError(`\${${body}}: bad substitution`);
+        const protect = (text) => this.protectExpansionChars(text);
+        const isVariable = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+        const valueOf = (name) => (isVariable(name) ? this.variableValue(name) : this.specialParameter(name));
+
+        // ${#NAME}: length (but ${#} on its own is the special parameter #)
+        if (body.length > 1 && body.startsWith("#")) {
+            const name = body.slice(1);
+            if (!isVariable(name) && !/^(?:[0-9]+|[$?#!@*])$/.test(name)) throw bad();
+            return String(Array.from(valueOf(name) ?? "").length);
+        }
+
+        const head = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[$?#!@*])/.exec(body);
+        if (!head) throw bad();
+        const name = head[0];
+        const rest = body.slice(name.length);
+        // Multi-digit positional parameters (${10}) - none at the prompt
+        const value = /^[0-9]{2,}$/.test(name) ? undefined : valueOf(name);
+
+        if (rest === "") {
+            return protect(value ?? "");
+        }
+
+        // ${NAME:-word} ${NAME-word} and the other three operators
+        const operator = /^(:?)([-=+?])/.exec(rest);
+        if (operator) {
+            const colon = operator[1] === ":";
+            const word = rest.slice(operator[0].length);
+            const missing = value === undefined || (colon && value === "");
+            const expandWord = () => this.expandAll(word);
+            switch (operator[2]) {
+                case "-":
+                    return missing ? await expandWord() : protect(value);
+                case "+":
+                    return missing ? "" : await expandWord();
+                case "=": {
+                    if (!missing) return protect(value);
+                    if (!isVariable(name)) {
+                        throw new ShellExpansionError(`$${name}: cannot assign in this way`);
+                    }
+                    const assigned = this.restoreGlobChars(this.dequoteAssignmentValue(await expandWord()));
+                    this.env[name] = assigned;
+                    return protect(assigned);
+                }
+                case "?": {
+                    if (!missing) return protect(value);
+                    const message = word === ""
+                        ? (value === undefined ? "parameter not set" : "parameter null or not set")
+                        : this.restoreGlobChars(this.dequoteAssignmentValue(await expandWord()));
+                    throw new ShellExpansionError(`${name}: ${message}`);
+                }
+            }
+        }
+
+        // ${NAME:offset} and ${NAME:offset:length}
+        const substring = /^:[ \t]*(-?\d+)(?::[ \t]*(-?\d+))?$/.exec(rest);
+        if (substring) {
+            const characters = Array.from(value ?? "");
+            let start = parseInt(substring[1], 10);
+            if (start < 0) start = Math.max(0, characters.length + start);
+            start = Math.min(start, characters.length);
+            let end = characters.length;
+            if (substring[2] !== undefined) {
+                const length = parseInt(substring[2], 10);
+                end = length < 0 ? characters.length + length : start + length;
+                if (end < start) {
+                    throw new ShellExpansionError(`${substring[2]}: substring expression < 0`);
+                }
+            }
+            return protect(characters.slice(start, end).join(""));
+        }
+
+        throw bad();
+    },
+
+    /**
      * Tilde expansion: an unquoted "~" at the start of a word, standing
      * alone or followed by "/", is replaced by the home directory - so
      * `echo ~` prints /home/guest and `ls ~/docs` lists that folder, as
@@ -1139,26 +1302,32 @@ Object.assign(TerminalEngine.prototype, {
                 }
             }
 
+            // ${...}: a variable, plus the common bash forms of it - see
+            // expandBraceParameter() below.
             if (ch === "$" && input[i + 1] === "{") {
-                const closeIndex = input.indexOf("}", i + 2);
-                if (closeIndex !== -1) {
-                    const name = input.slice(i + 2, closeIndex);
-                    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-                        result += this.protectExpansionChars(this.env[name] ?? "");
-                        i = closeIndex;
-                        continue;
-                    }
+                const closeIndex = this.matchBraceParameterClose(input, i + 2);
+                if (closeIndex !== null) {
+                    result += await this.expandBraceParameter(input.slice(i + 2, closeIndex));
+                    i = closeIndex;
+                    continue;
                 }
-                // Not a simple "${NAME}" (empty, malformed, or one of the
-                // fancier forms like "${NAME:-default}" this toy shell
-                // doesn't support) - fall through and leave it as literal
-                // text, same as an unrecognized construct anywhere else.
+                // No closing "}" at all - left as literal text
+            }
+
+            // The shell's special parameters: $$ $# $0 $! $1-$9 $@ $*
+            // (In a script, sh.js has already put in the script's own $0,
+            // $1..., $# and $@ before this runs; these are the values at
+            // the prompt, where there are no arguments.)
+            if (ch === "$" && /[$#!@*0-9]/.test(input[i + 1] ?? "")) {
+                result += this.protectExpansionChars(this.specialParameter(input[i + 1]) ?? "");
+                i++;
+                continue;
             }
 
             if (ch === "$") {
                 const nameMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(input.slice(i + 1));
                 if (nameMatch) {
-                    result += this.protectExpansionChars(this.env[nameMatch[0]] ?? "");
+                    result += this.protectExpansionChars(this.variableValue(nameMatch[0]) ?? "");
                     i += nameMatch[0].length; // the leading "$" itself is consumed by the loop's own i++
                     continue;
                 }
