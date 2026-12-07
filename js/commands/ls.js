@@ -12,7 +12,8 @@ registerCommand("ls", {
     options: [
         "-l.   long format with file information",
         "-a.   show hidden files and folders",
-        "-R    recursively display contents of folders."
+        "-R    recursively display contents of folders.",
+        "-1    one name per line (the default when the output is piped or redirected)."
     ],
     examples: [
         "ls -R /",
@@ -29,6 +30,11 @@ registerCommand("ls", {
             };                
         }
         const parsed = terminal.parseFlags(args,{l: false,a: false,R: false});
+        // One name per line, as real `ls` does when its output goes to a
+        // pipe, a file or $(...) rather than to the screen - so that
+        // `ls | wc -l` counts files and `ls | grep x` finds them. -1 asks
+        // for the same on screen.
+        const onePerLine = parsed.flags.has("1") || terminal._pipeOutputConsumed === true;
         const longFormat = parsed.flags.has("l");
         const showHidden = parsed.flags.has("a");
         const recursive = parsed.flags.has("R");
@@ -160,6 +166,11 @@ registerCommand("ls", {
                     lines.push("");
                     lineSegments.push(undefined);
                 }
+            } else if (names.length && onePerLine) {
+                names.forEach((name, i) => {
+                    lines.push(name);
+                    lineSegments.push(nameSegments[i]);
+                });
             } else if (names.length) {
                 // Short format packs every entry onto a single physical
                 // line, joined by "  " (also just a plain segment).
