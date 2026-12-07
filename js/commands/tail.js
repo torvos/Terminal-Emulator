@@ -8,7 +8,8 @@ registerCommand("tail", {
     synopsis : "tail [OPTIONS] FILE...",
     description: "is a built-in utility that outputs the last part (by default, the last 10 lines) of one or more text files to the terminal. It is a foundational tool for system administrators and developers to quickly preview large configuration files, logs, or datasets without opening a full text editor.",
     options: [
-        "-n #  number of lines to display"
+        "-n #  number of lines to display",
+        "-c #  number of characters to display instead of lines"
     ],
     examples: [
         "tail file.txt",
@@ -23,7 +24,20 @@ registerCommand("tail", {
                 exitCode: EXIT_SUCCESS
             };                
         }
-        const parsed = terminal.parseFlags(args,{n: true});
+        const parsed = terminal.parseFlags(args,{n: true, c: true});
+        // -c N: the last N CHARACTERS instead of lines. (Real tail counts
+        // bytes; this counts characters, so an accented letter or an
+        // emoji is never cut in half.)
+        const characterCount = parsed.options?.c !== undefined
+            ? parseInt(parsed.options.c, 10)
+            : null;
+        if (characterCount !== null && !Number.isFinite(characterCount)) {
+            return {
+                stdout: "",
+                stderr: `tail: invalid number of characters: '${parsed.options.c}'`,
+                exitCode: EXIT_FAILURE
+            };
+        }
         const maxDepth = parsed.options?.n !== undefined
             ? parseInt(parsed.options.n, 10)
             : 10;
@@ -48,6 +62,16 @@ registerCommand("tail", {
         // same thing for their own purposes - see the matching check
         // there). Route every last-N-lines slice through this instead of
         // calling .slice(-maxDepth) directly.
+        // The part of `text` to output: by characters with -c, otherwise
+        // by lines.
+        function take(text) {
+            if (characterCount !== null) {
+                const characters = Array.from(text);
+                return characterCount > 0 ? characters.slice(-characterCount).join('') : '';
+            }
+            return lastNLines(text.split(/\r?\n/)).join("\n");
+        }
+
         function lastNLines(lines) {
             if (lines.length && lines[lines.length - 1] === "") {
                 lines = lines.slice(0, -1);
@@ -68,7 +92,7 @@ registerCommand("tail", {
                 };
             }
             return {
-                stdout: lastNLines(stdin.split(/\r?\n/)).join("\n"),
+                stdout: take(stdin),
                 stderr: "",
                 exitCode: EXIT_SUCCESS
             };
@@ -97,7 +121,7 @@ registerCommand("tail", {
             }
 
             node.accessed = Date.now();
-            const body = lastNLines(terminal.fs.readContent(node).split(/\r?\n/)).join("\n");
+            const body = take(terminal.fs.readContent(node));
             chunks.push(targets.length > 1 ? `==> ${target} <==\n${body}` : body);
         }
 
