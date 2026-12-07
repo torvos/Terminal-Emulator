@@ -25,7 +25,9 @@ registerCommand("grep", {
         const pattern = args[0];
         const targets = args.slice(1);
 
-        if (!pattern) {
+        // An empty pattern is allowed: it matches every line, as in real
+        // grep. Only a missing one is an error.
+        if (pattern === undefined) {
             return {
                 stdout: "",
                 stderr: "grep: missing pattern",
@@ -44,7 +46,7 @@ registerCommand("grep", {
             }
             let rest = line;
             let idx;
-            while ((idx = rest.indexOf(pattern)) !== -1) {
+            while (pattern !== "" && (idx = rest.indexOf(pattern)) !== -1) {
                 if (idx > 0) {
                     segments.push({ text: rest.slice(0, idx), color: COLOR_STDOUT });
                 }
