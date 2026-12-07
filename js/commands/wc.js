@@ -34,26 +34,18 @@ registerCommand("wc", {
 
         // Counts lines/words/bytes for one chunk of text.
         //
-        // `fromPipe` is true for text that arrived from another command
-        // (`seq 5 | wc -l`) rather than from a named file. In this
-        // shell a command's output is passed along WITHOUT the final
-        // newline a real command would end its last line with, so
-        // counting newline characters alone comes out one short:
-        // `seq 5 | wc -l` would say 4 and `echo hi | wc -l` would say 0.
-        // For piped text, a last line with no newline after it is
-        // therefore counted as the line it is. Named files keep the
-        // strict count of newline characters described below.
-        function countOf(content, fromPipe = false) {
-            // Real `wc -l` counts newline CHARACTERS, not the number of
-            // pieces splitting on them produces - a file with no trailing
-            // newline has one fewer line than split()'s length would say
-            // (its last, unterminated chunk isn't a counted "line"), and
-            // a file that ends with a newline has exactly as many lines
-            // as newlines, not one more for the trailing empty chunk.
-            let lines = content.length === 0
-                ? 0
-                : (content.match(/\r?\n/g) || []).length;
-            if (fromPipe && content.length > 0 && !content.endsWith("\n")) {
+        // Lines are counted as lines of TEXT: every newline ends a line,
+        // and text after the last newline is one more line. Real `wc -l`
+        // counts only newline characters, which works on a real system
+        // because programs end their last line with one. Here they don't -
+        // `echo` output, files saved by `>`, files written in the editor
+        // all end without a final newline - so the strict rule made every
+        // count one short (`seq 5 > f; wc -l f` said 4). The only time the
+        // two rules differ is text whose last line has no newline, which
+        // in this shell is nearly all of it.
+        function countOf(content) {
+            let lines = (content.match(/\r?\n/g) || []).length;
+            if (content.length > 0 && !content.endsWith("\n")) {
                 lines++;
             }
 
@@ -115,7 +107,7 @@ registerCommand("wc", {
                 };
             }
             return {
-                stdout: formatCounts(countOf(stdin, true), null),
+                stdout: formatCounts(countOf(stdin), null),
                 stderr: "",
                 exitCode: EXIT_SUCCESS
             };

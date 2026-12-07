@@ -34,11 +34,12 @@ test("word and byte counts on a pipe are unchanged", async () => {
     assertEqual(await count("echo abc | wc -c"), "3");
 });
 
-test("named files keep the strict count of newline characters", async () => {
+test("named files are counted the same way as piped text", async () => {
     makeFile("three.txt", "a\nb\nc\n");
     makeFile("unterminated.txt", "a\nb\nc");
     assertEqual(await count("wc -l three.txt"), "3 three.txt");
-    assertEqual(await count("wc -l unterminated.txt"), "2 unterminated.txt");
+    assertEqual(await count("wc -l unterminated.txt"), "3 unterminated.txt");
+    assertEqual(await count("cat unterminated.txt | wc -l"), "3");
 });
 
 })();
