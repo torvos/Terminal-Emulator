@@ -25,38 +25,38 @@ registerCommand("which", {
             };                
         }        
         const parsed = terminal.parseFlags(args, {a: false, all: false});
-        const displayall = parsed.flags.has("a") || parsed.flags.has("all");
-        let command = parsed.args[0];
-    
-        // Allow the command name to come from piped stdin if no arg was given
-        // - trimmed, since piped output (e.g. from echo) normally carries
-        // a trailing newline that isn't part of the actual command name.
-        if (stdin !== undefined && stdin !== null && stdin !== "") {
-            command = stdin.trim();
-        } else {
-            if (parsed.args.length === 0) {
-                return {
-                    stdout: "",
-                    stderr: "which: missing operand",
-                    exitCode: EXIT_FAILURE                
-                };
-            }
+        // (-a, "show every match", is accepted; each command exists in
+        // exactly one place here, so it changes nothing.)
+        // The names to look up: the arguments, or - with none - whatever
+        // was piped in (`echo ls | which`). Each one is answered: the path
+        // of every command found, "NAME: not found" for every one that
+        // isn't, and a failing exit status if any was missing.
+        let names = parsed.args;
+        if (names.length === 0 && stdin !== undefined && stdin !== null) {
+            names = stdin.split(/\s+/).filter(Boolean);
         }
-
-        const path = `/bin/${command}`;
-
-        if (terminal.fs.get(path)) {
-            return {
-                stdout: path,
-                stderr: "",
-                exitCode: EXIT_SUCCESS
-            };
-        } else {
+        if (names.length === 0) {
             return {
                 stdout: "",
-                stderr: `${command}: not found`,
+                stderr: "which: missing operand",
                 exitCode: EXIT_FAILURE
             };
         }
+
+        const found = [];
+        const missing = [];
+        for (const name of names) {
+            const path = `/bin/${name}`;
+            if (!name.includes("/") && terminal.fs.get(path)) {
+                found.push(path);
+            } else {
+                missing.push(`${name}: not found`);
+            }
+        }
+        return {
+            stdout: found.join("\n"),
+            stderr: missing.join("\n"),
+            exitCode: missing.length ? EXIT_FAILURE : EXIT_SUCCESS
+        };
     }
 });
