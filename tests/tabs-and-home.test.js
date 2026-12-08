@@ -188,6 +188,20 @@ test("a reset in another tab resets the shared filesystem here as well", async (
     assert(homeHas("resume.md"), "the defaults are back");
 });
 
+test("changes to a different storage area are ignored (the real site's, seen from test.html)", async () => {
+    makeFile("mine.txt", "x");
+    const theirs = await filesystemAfter("touch from-elsewhere.txt");
+    localStorage.setItem(STORAGE_KEY_FILESYSTEM, theirs);
+    const someOtherStorage = { getItem() { return null; } };
+    terminal.onStorageEvent({ key: STORAGE_KEY_FILESYSTEM, newValue: theirs, storageArea: someOtherStorage });
+    terminal.onStorageEvent({ key: null, newValue: null, storageArea: someOtherStorage });   // even a "clear everything"
+    assertEqual(FileSystemAPI.get(`${HOME}/mine.txt`).content, "x");
+    assertEqual(FileSystemAPI.get(`${HOME}/from-elsewhere.txt`), null);
+    // ...while the same change to the storage this terminal uses is picked up
+    terminal.onStorageEvent({ key: STORAGE_KEY_FILESYSTEM, newValue: theirs, storageArea: localStorage });
+    assert(FileSystemAPI.get(`${HOME}/from-elsewhere.txt`), "the change should be picked up");
+});
+
 test("changes to other storage keys are ignored", async () => {
     makeFile("mine.txt", "x");
     terminal.onStorageEvent({ key: STORAGE_KEY_SETTINGS, newValue: "{}" });

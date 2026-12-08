@@ -542,6 +542,16 @@ class TerminalEngine {
      * @param {StorageEvent} event
      */
     onStorageEvent(event) {
+        // Only changes to the storage this terminal actually reads from
+        // count. The browser reports changes to the site's real
+        // localStorage; a page that uses a stand-in for it (test.html,
+        // which swaps in a private in-memory store so the tests can never
+        // touch a visitor's saved session) must not react to the real
+        // site's saves - otherwise the site open in another tab would
+        // reset the tests' files part-way through a test.
+        if (event.storageArea && event.storageArea !== this.storageInUse()) {
+            return;
+        }
         // key is null when the other tab cleared everything at once
         if (event.key !== STORAGE_KEY_FILESYSTEM && event.key !== null) {
             return;
@@ -644,6 +654,19 @@ class TerminalEngine {
             this.renderPrompt();
         }
         return message;
+    }
+
+    /**
+     * The localStorage object this terminal reads and writes, or null if
+     * the browser won't allow it. See onStorageEvent().
+     * @returns {Storage|Object|null}
+     */
+    storageInUse() {
+        try {
+            return window.localStorage;
+        } catch (err) {
+            return null;
+        }
     }
 
     /**
