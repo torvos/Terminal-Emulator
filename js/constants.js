@@ -69,6 +69,14 @@ const PAGER_SCROLL_DELAY_MS = 20;
 // sped up so the whole thing takes about this long instead of growing
 // without limit. See execute() in js/terminal/execute.js.
 const MAX_OUTPUT_ANIMATION_MS = 3000;
+// Screen readers: how much of one command's output is read out
+// automatically when it finishes. Output longer than this is read only up
+// to here, followed by a note of how many more lines there are; the whole
+// output stays on the page to be read at the listener's own pace. See
+// queueAnnouncement() in js/terminal/render.js.
+const SR_ANNOUNCE_MAX_LINES = 20;
+const SR_ANNOUNCE_MAX_CHARS = 2000;
+
 // Most lines of output kept on the page. Once there are more, the oldest
 // are removed as new ones arrive, so a long session (or one huge command)
 // can't make the page slower and slower. See trimScrollback() in

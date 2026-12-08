@@ -166,6 +166,9 @@ class TerminalEngine {
      */
     async init() {
         this.inputMode = INPUT_NORMAL;
+        // Collect the boot messages and read them out together at the end,
+        // rather than a line at a time while they animate in.
+        this._announceHeld = true;
 
         // The built-in defaults, before anything saved is layered on top.
         const defaultEnv = { ...this.env };
@@ -363,6 +366,9 @@ class TerminalEngine {
         // fsDirty this turn.
         this.saveSettings({ forceFs: true });
         this.hiddenInput.focus();
+
+        this._announceHeld = false;
+        this.flushAnnouncements();
 
         // `?run=cat FILE` / `?run=more FILE` in the page address shows a
         // file as soon as the page has loaded - a way to hand someone a

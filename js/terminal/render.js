@@ -141,6 +141,108 @@ Object.assign(TerminalEngine.prototype, {
         div.textContent = text;
         this.output.appendChild(div);
         this.trimScrollback();
+        this.queueAnnouncement(text);
+    },
+
+    // ------------------------------------------------------------------
+    // What screen readers hear
+    // ------------------------------------------------------------------
+    // The output pane itself is NOT a live region (aria-live="off" in
+    // index.html): if it were, every line would be read out the moment it
+    // appeared - all 5,000 of them for a long listing, with no way to
+    // stop it. Instead, the lines a command prints are collected here and
+    // handed to a separate, invisible live region (#sr-announcer) in one
+    // go when the command finishes: in full if the output is short, and
+    // otherwise its first SR_ANNOUNCE_MAX_LINES lines followed by a note
+    // of how many more there are. Everything stays on the page, so the
+    // rest can be read with the screen reader's own reading keys.
+    //
+    // Collection is held while a command runs (or the boot sequence is
+    // playing) and released when it ends; anything printed at other
+    // times - a Tab-completion list, ^C - is read out straight away.
+
+    /**
+     * Adds one printed line to what will be read out next.
+     * @param {string} text - The line's plain text.
+     */
+    queueAnnouncement(text) {
+        if (!this._announce) {
+            this._announce = { lines: [], chars: 0, total: 0 };
+        }
+        const pending = this._announce;
+        pending.total++;
+        // Kept: more than is normally read out (a pager page is read in
+        // full - see flushAnnouncements()), but never an unbounded amount.
+        if (pending.lines.length < 200 && pending.chars < 20000) {
+            pending.lines.push(text);
+            pending.chars += text.length;
+        }
+        if (!this.busy && !this._announceHeld) {
+            // Not inside a command: read it out as soon as this burst of
+            // writing is over.
+            clearTimeout(this._announceTimer);
+            this._announceTimer = setTimeout(() => this.flushAnnouncements(), 30);
+        }
+    },
+
+    /**
+     * Turns the collected lines into the text to read out: the first
+     * `maxLines` lines (and at most `maxChars` characters), with any box
+     * drawing taken off (a screen reader would read every "+", "-" and "|"
+     * aloud - see fitBoxes()), then a note of how many lines were left out.
+     * @param {{lines: string[], chars: number, total: number}} pending
+     * @param {{maxLines?: number, maxChars?: number}} [limits]
+     * @returns {string}
+     */
+    buildAnnouncement(pending, { maxLines = SR_ANNOUNCE_MAX_LINES, maxChars = SR_ANNOUNCE_MAX_CHARS } = {}) {
+        const source = pending.lines.slice(0, maxLines);
+        const shown = this.fitBoxes(source, 0)
+            .filter(line => line.trim() !== "")
+            .join("\n");
+        const fitted = shown.length > maxChars
+            ? shown.slice(0, maxChars).replace(/\s+\S*$/, "") + "..."
+            : shown;
+        const notRead = pending.total - source.length;
+        if (notRead <= 0 && fitted === shown) {
+            return fitted;
+        }
+        const remaining = Math.max(notRead, 1);
+        return `${fitted}\n(${remaining.toLocaleString("en")} more line${remaining === 1 ? "" : "s"} of output on screen.)`;
+    },
+
+    /**
+     * Reads out everything collected since the last time, then starts
+     * collecting afresh.
+     * @param {Object} [options]
+     * @param {boolean} [options.wholePage=false] - Read a pager page in
+     *   full rather than cutting it short (the listener asked for it a
+     *   page at a time, and is paced by their own key presses).
+     * @param {string} [options.then] - Text to read after the output,
+     *   such as the pager's "press Space" prompt.
+     */
+    flushAnnouncements({ wholePage = false, then = "" } = {}) {
+        clearTimeout(this._announceTimer);
+        const pending = this._announce;
+        this._announce = null;
+        if ((!pending || pending.total === 0) && !then) {
+            return;
+        }
+        const body = pending && pending.total > 0
+            ? this.buildAnnouncement(pending, wholePage ? { maxLines: 200, maxChars: 20000 } : undefined)
+            : "";
+        const text = [body, then].filter(Boolean).join("\n");
+        if (!text.trim()) {
+            return;
+        }
+        const announcer = document.getElementById("sr-announcer");
+        if (!announcer) {
+            return;
+        }
+        // Emptied first, and filled a moment later, so that the same text
+        // twice in a row (running a command again) is still read out.
+        announcer.textContent = "";
+        setTimeout(() => { announcer.textContent = text; }, 50);
+        this._lastAnnouncement = text;
     },
 
     // Redraws the current input line, splitting it into "before cursor" /
@@ -330,6 +432,8 @@ Object.assign(TerminalEngine.prototype, {
      *   only when `text` is a plain string.
      * @param {boolean} [options.scroll=true] - Pass false to skip scrolling
      *   to the bottom after this line.
+     * @param {boolean} [options.announce=true] - Pass false for a line
+     *   screen readers should not read out (the echo of a typed command).
      * @param {boolean} [options.ariaHidden=false] - Pass true for purely
      *   decorative lines (block art, box borders) so screen readers skip
      *   them; pair with writeForScreenReaders() if they carry meaning.
@@ -388,6 +492,15 @@ Object.assign(TerminalEngine.prototype, {
 
         this.output.appendChild(div);
         this.trimScrollback();
+        // For screen readers (see queueAnnouncement()). Decorative lines
+        // are skipped, and so are lines a caller marks announce: false -
+        // the echo of the command just typed, which the listener has
+        // already heard while typing it.
+        if (options.announce !== false && !options.ariaHidden) {
+            this.queueAnnouncement(
+                Array.isArray(text) ? text.map(segment => segment?.text ?? "").join("") : String(text ?? "")
+            );
+        }
         // Scrolling forces the browser to lay the page out again, which
         // is slow when done after every line of a long output. Callers
         // printing many lines in a row pass scroll: false and scroll once
@@ -483,7 +596,13 @@ Object.assign(TerminalEngine.prototype, {
     async pageBreak() {
         this.pager.active = true;
 
-        this.write("--More--");
+        this.write("--More--", { announce: false });
+        // The pager waits for a key here, so read out this page now - in
+        // full, then what to press - not when the whole command finishes.
+        this.flushAnnouncements({
+            wholePage: true,
+            then: "--More-- (press Space for the next page, or Q to stop)"
+        });
 
         return new Promise(resolve => {
             this.pager.resolver = resolve;

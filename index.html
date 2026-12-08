@@ -86,7 +86,7 @@
                 <p>Everything on the site is also available as an ordinary page: <a href="plain.html">read the plain version</a> (about, resume and contact).</p>
             </div>
         </noscript>
-        <div id="output" role="log" aria-live="polite" aria-label="Terminal output"></div>
+        <div id="output" role="log" aria-live="off" aria-label="Terminal output"></div>
         <!-- Keep the two spans on ONE line with nothing between the tags.
              Spaces and line breaks inside #input-line are displayed (its
              CSS preserves them so typed spaces show), so any here would
@@ -103,6 +103,11 @@
 
 <!-- Touch-only affordances for keys most virtual keyboards don't expose.
      Hidden on non-touch devices via CSS (see terminal.css). -->
+<!-- What screen readers hear when a command finishes: its output, or the
+     start of it if it is long. Invisible on screen. Filled in by
+     flushAnnouncements() in js/terminal/render.js. -->
+<div id="sr-announcer" class="sr-only" role="status" aria-live="polite"></div>
+
 <div id="mobile-toolbar">
     <button type="button" id="mobile-tab-btn" aria-label="Complete the command or file name">Tab</button>
     <button type="button" id="mobile-save-btn">Save</button>

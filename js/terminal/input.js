@@ -694,7 +694,7 @@ Object.assign(TerminalEngine.prototype, {
             case INPUT_NORMAL:
                 if (!input){
                     // Empty line: just print a fresh prompt, nothing to run
-                    this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$`);
+                    this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$`, { announce: false });
                     document.getElementById("scroll-anchor").scrollIntoView({block: "end"});
                     return;
                 }
@@ -716,7 +716,7 @@ Object.assign(TerminalEngine.prototype, {
                     const expansion = this.expandHistoryReferences(input);
                     if (expansion.error) {
                         historyExpansionFailed = true;
-                        this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$ ${input}`);
+                        this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$ ${input}`, { announce: false });
                         this.write(this.formatErrorLine(`${expansion.error}: event not found`));
                     } else {
                         input = expansion.text;
@@ -735,7 +735,7 @@ Object.assign(TerminalEngine.prototype, {
                         this.history.shift();
                     }
                     this.historyIndex = this.history.length;
-                    this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$ ${input}`);
+                    this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$ ${input}`, { announce: false });
 
                     // Hide the live input line while the command runs, then
                     // restore it. `busy` blocks typing and Enter for the
@@ -764,6 +764,9 @@ Object.assign(TerminalEngine.prototype, {
                         this.interruptRequested = false;
                         document.body?.classList.remove("command-running");
                         document.getElementById("input-line").classList.remove("hidden");
+                        // Read out what the command printed (see
+                        // queueAnnouncement() in render.js).
+                        this.flushAnnouncements();
                     }
                 }
 
@@ -906,7 +909,7 @@ Object.assign(TerminalEngine.prototype, {
             if (matches.length > MAX_LISTED) {
                 labels.push(`... and ${matches.length - MAX_LISTED} more`);
             }
-            this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$ ${input}`);
+            this.write(`${DEFAULT_USER}@${HOSTNAME}:${this.cwd}$ ${input}`, { announce: false });
             // Laid out in equal-width columns that fit the screen, so a
             // name is never broken across two lines on a narrow screen.
             const columnWidth = Math.max(...labels.map(label => label.length)) + 2;

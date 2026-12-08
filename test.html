@@ -75,7 +75,7 @@
 <div id="terminal-fixture" aria-hidden="true">
     <div id="terminal-container">
         <main id="terminal">
-            <div id="output" role="log" aria-live="polite" aria-label="Terminal output"></div>
+            <div id="output" role="log" aria-live="off" aria-label="Terminal output"></div>
             <!-- One line, nothing between the tags - see the same comment in index.html. -->
             <div id="input-line" aria-hidden="true"><span id="prompt"></span><span id="command"></span></div>
             <div id="editor-container">
@@ -85,6 +85,7 @@
             <div id="scroll-anchor"></div>
         </main>
     </div>
+    <div id="sr-announcer" class="sr-only" role="status" aria-live="polite"></div>
     <div id="mobile-toolbar">
         <button type="button" id="mobile-tab-btn">Tab</button>
         <button type="button" id="mobile-save-btn">Save</button>
@@ -219,6 +220,7 @@
 <script src="tests/browser-harness.js"></script>
 <script src="tests/alias.test.js"></script>
 <script src="tests/andor.test.js"></script>
+<script src="tests/announcements.test.js"></script>
 <script src="tests/arithmetic.test.js"></script>
 <script src="tests/autocomplete.test.js"></script>
 <script src="tests/autocomplete-quoting.test.js"></script>
