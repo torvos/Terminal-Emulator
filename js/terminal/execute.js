@@ -895,38 +895,6 @@ Object.assign(TerminalEngine.prototype, {
         this.fsDirty = true;
 
         return true;
-    },
-
-    /**
-     * Changes the current working directory, validating that the resolved
-     * path exists and is a directory before committing the change.
-     * @param {string} path - Target path (relative or absolute).
-     * @returns {string|undefined} An error message string on failure, or
-     *   undefined on success (and updates this.cwd + re-renders the prompt).
-     */
-    changeDirectory(path) {
-        const resolved = this.fs.getFullPath(path, this.cwd);
-        // fs.get() follows symlinks (unlike fs.getNode()), so `cd` into a
-        // symlink pointing at a directory works the same way it does in a
-        // real shell, rather than failing with "Not a directory" just
-        // because the final path segment happens to be a symlink.
-        const node = this.fs.get(path, this.cwd);
-        if (!node) {
-            return `cd: ${path}: No such file or directory`;
-        }
-        if (!this.fs.isDirectory(node)) {
-            return `cd: ${path}: Not a directory`;
-        }
-        // Entering a directory needs "x" on it.
-        if (!this.fs.permits(node, "x")) {
-            return `cd: ${path}: Permission denied`;
-        }
-        // Keep the logical (as-typed) path rather than the symlink's
-        // resolved target - matches a real shell's default `cd` (without
-        // `-P`): `pwd` shows the symlink path you navigated through, not
-        // what it points to.
-        this.cwd = resolved;
-        this.renderPrompt();
     }
 
 });
