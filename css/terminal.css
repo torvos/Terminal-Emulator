@@ -306,6 +306,8 @@ body {
     /* Tab and the history arrows are for the shell prompt: not shown in
        the editor, or while a command is running. */
     body.editor-mode #mobile-tab-btn,
+    body.editor-mode #mobile-left-btn,
+    body.editor-mode #mobile-right-btn,
     body.editor-mode #mobile-up-btn,
     body.editor-mode #mobile-down-btn{
         display:none;
@@ -319,6 +321,8 @@ body {
     }
 
     body.command-running #mobile-tab-btn,
+    body.command-running #mobile-left-btn,
+    body.command-running #mobile-right-btn,
     body.command-running #mobile-up-btn,
     body.command-running #mobile-down-btn{
         display:none;
@@ -327,6 +331,8 @@ body {
     /* The arrows are single characters: bigger and bolder than the
        button labels so they read clearly, in buttons wide enough to hit
        easily. */
+    #mobile-toolbar #mobile-left-btn,
+    #mobile-toolbar #mobile-right-btn,
     #mobile-toolbar #mobile-up-btn,
     #mobile-toolbar #mobile-down-btn{
         min-width:44px;
@@ -334,6 +340,8 @@ body {
         font-weight:bold;
     }
 
+    .short-screen #mobile-toolbar #mobile-left-btn,
+    .short-screen #mobile-toolbar #mobile-right-btn,
     .short-screen #mobile-toolbar #mobile-up-btn,
     .short-screen #mobile-toolbar #mobile-down-btn{
         font-size:17px;

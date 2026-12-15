@@ -631,6 +631,30 @@ Object.assign(TerminalEngine.prototype, {
         // source of truth here since keydown's e.key can't be trusted for
         // these cases - by the time this fires, our preventDefault() calls
         // above mean it only runs for edits WE didn't already apply.
+        // The cursor moving inside the hidden field WITHOUT the text
+        // changing - the iPhone's space-bar trackpad (hold the space bar
+        // and slide), or a hardware keyboard's own handling - only shows
+        // up as a selection change. Follow it, so the terminal's drawn
+        // cursor moves too.
+        document.addEventListener("selectionchange", () => {
+            const input = this.hiddenInput;
+            if (document.activeElement !== input || this.busy || this.pager.active ||
+                this.inputMode === INPUT_EDITOR || this.inputMode === INPUT_WAIT_FOR_PASSWORD) {
+                return;
+            }
+            // Only a pure cursor move: if the text differs, it is being
+            // edited, and the "input" handler below deals with that.
+            if (input.value !== this.currentInput) {
+                return;
+            }
+            const position = input.selectionEnd;
+            if (typeof position !== "number" || position === this.cursorPos) {
+                return;
+            }
+            this.cursorPos = Math.max(0, Math.min(this.currentInput.length, position));
+            this.renderInput();
+        });
+
         this.hiddenInput.addEventListener("input", () => {
             if (this.busy) {
                 // Text that arrives this way while a command is running
@@ -652,16 +676,25 @@ Object.assign(TerminalEngine.prototype, {
         // On-screen Tab/Esc buttons (touch devices only - see terminal.css).
         // mousedown is prevented so tapping the button doesn't blur/steal
         // focus away from whichever input surface is currently active.
-        // History buttons: the up and down arrow keys an iPhone keyboard
-        // doesn't have - step back and forward through earlier commands.
-        // Shown at the prompt only (see terminal.css), and they do nothing
-        // at the login prompts, where history would be the wrong thing to
-        // type into a user name or password.
-        const historyButtons = {
+        // Arrow buttons: the arrow keys an iPhone keyboard doesn't have.
+        // Left and right move the cursor along the line (one whole
+        // character at a time - see characterBoundary()); up and down step
+        // back and forward through earlier commands. Shown at the prompt
+        // only (see terminal.css), and they do nothing at the login
+        // prompts, where history would be the wrong thing to type into a
+        // user name or password.
+        const moveCursor = (direction) => {
+            this.cursorPos = this.characterBoundary(this.cursorPos, direction);
+            this.syncHiddenInput();
+            this.renderInput();
+        };
+        const arrowButtons = {
+            "mobile-left-btn": () => moveCursor(-1),
+            "mobile-right-btn": () => moveCursor(1),
             "mobile-up-btn": () => this.historyUp(),
             "mobile-down-btn": () => this.historyDown()
         };
-        for (const [id, step] of Object.entries(historyButtons)) {
+        for (const [id, step] of Object.entries(arrowButtons)) {
             const button = document.getElementById(id);
             if (!button) continue;
             // mousedown is cancelled so the tap doesn't take focus (and the
