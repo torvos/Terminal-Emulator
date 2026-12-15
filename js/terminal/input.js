@@ -73,11 +73,11 @@ Object.assign(TerminalEngine.prototype, {
      * @param {HTMLElement} element
      */
     focusWithoutScrolling(element) {
-        // Already focused: leave it alone. Focusing it again can reset its
-        // cursor on iPhone, and brings nothing.
-        if (document.activeElement === element) {
-            return;
-        }
+        // Always call focus(), even when the element already has focus:
+        // on iPhone the field keeps focus after the keyboard is put away,
+        // and only a focus() call made during a tap brings the keyboard
+        // back. (If that resets the field's cursor, the selectionchange
+        // handler in bindEvents() puts it back.)
         try {
             element.focus({ preventScroll: true });
         } catch (err) {
@@ -505,11 +505,17 @@ Object.assign(TerminalEngine.prototype, {
 
                 // Left/Right step over one whole character at a time, so
                 // the cursor can never stop in the middle of an emoji.
+                // The terminal moves the cursor itself, so the browser
+                // mustn't move the hidden field's cursor as well: some
+                // browsers would report that second move as a separate
+                // cursor change and the cursor would step twice.
                 case "ArrowLeft":
+                    e.preventDefault();
                     this.cursorPos = this.characterBoundary(this.cursorPos, -1);
                     break;
 
                 case "ArrowRight":
+                    e.preventDefault();
                     this.cursorPos = this.characterBoundary(this.cursorPos, 1);
                     break;
 
