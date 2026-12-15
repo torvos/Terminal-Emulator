@@ -73,6 +73,11 @@ Object.assign(TerminalEngine.prototype, {
      * @param {HTMLElement} element
      */
     focusWithoutScrolling(element) {
+        // Already focused: leave it alone. Focusing it again can reset its
+        // cursor on iPhone, and brings nothing.
+        if (document.activeElement === element) {
+            return;
+        }
         try {
             element.focus({ preventScroll: true });
         } catch (err) {
@@ -651,6 +656,19 @@ Object.assign(TerminalEngine.prototype, {
             if (typeof position !== "number" || position === this.cursorPos) {
                 return;
             }
+            // Just after the terminal set the field's cursor itself (an
+            // arrow button, typing, history), a jump elsewhere is the
+            // browser undoing that - iPhone does this when focus returns to
+            // the field - not the user moving it. Put the cursor back.
+            const written = this._cursorWritten;
+            if (written && written.position === this.cursorPos && Date.now() - written.at < 400) {
+                try {
+                    input.setSelectionRange(this.cursorPos, this.cursorPos);
+                } catch (err) {
+                    // ignore - the drawn cursor is right either way
+                }
+                return;
+            }
             this.cursorPos = Math.max(0, Math.min(this.currentInput.length, position));
             this.renderInput();
         });
@@ -702,8 +720,11 @@ Object.assign(TerminalEngine.prototype, {
             button.addEventListener("mousedown", (e) => e.preventDefault());
             button.addEventListener("click", () => {
                 if (this.inputMode !== INPUT_NORMAL || this.busy) return;
-                step();
+                // Focus FIRST, then move: on iPhone, focus returning to the
+                // field can put its cursor back at the end, which would
+                // undo a move made before it.
                 this.focusWithoutScrolling(this.hiddenInput);
+                step();
             });
         }
 
@@ -712,10 +733,10 @@ Object.assign(TerminalEngine.prototype, {
             mobileTabBtn.addEventListener("mousedown", (e) => e.preventDefault());
             mobileTabBtn.addEventListener("click", () => {
                 if (this.inputMode !== INPUT_NORMAL || this.busy) return;
+                this.focusWithoutScrolling(this.hiddenInput); // first - see the arrow buttons above
                 this.autocomplete();
                 this.syncHiddenInput();
                 this.renderInput();
-                this.focusWithoutScrolling(this.hiddenInput);
             });
         }
 
@@ -760,8 +781,24 @@ Object.assign(TerminalEngine.prototype, {
     // would start from the wrong position - and the "input" event fallback
     // listener needs an accurate baseline to read from.
     syncHiddenInput() {
-        this.hiddenInput.value = this.currentInput;
-        this.hiddenInput.setSelectionRange(this.cursorPos, this.cursorPos);
+        const input = this.hiddenInput;
+        // Only rewrite the text if it is different: assigning a field's
+        // value, even the same value, can put its cursor back at the end
+        // on iPhone.
+        if (input.value !== this.currentInput) {
+            input.value = this.currentInput;
+        }
+        // Remembered so that a cursor jump the browser makes right after
+        // this - undoing what was just set - is recognised as such, not
+        // mistaken for the user moving the cursor (see the
+        // "selectionchange" handler in bindEvents()).
+        this._cursorWritten = { position: this.cursorPos, at: Date.now() };
+        try {
+            input.setSelectionRange(this.cursorPos, this.cursorPos);
+        } catch (err) {
+            // A field that can't take a selection right now - the terminal's
+            // own cursor is still right.
+        }
     },
 
     /**
