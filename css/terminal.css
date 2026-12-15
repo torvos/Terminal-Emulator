@@ -10,7 +10,12 @@
     --foreground:#33ff66;
     --prompt:#66ff99;
     --cursor:#33ff66;
-    --terminal-font-size: clamp(10px, 2.8vw, 17px);
+    /* Text size follows the screen's SHORTER side (vmin), so a phone shows
+       the same size of text whichever way it is held - turned sideways,
+       basing it on the width made it half again as big, leaving room for
+       only a line or two above the keyboard. On a desktop window this
+       reaches the 17px maximum either way. */
+    --terminal-font-size: clamp(10px, 2.8vmin, 17px);
     /* Links in the output. The browser's default link colours (dark blue,
        and purple once visited) are close to unreadable on black; these
        both have a contrast of about 9:1. */
@@ -30,6 +35,19 @@
    has to stay in sight is placed within them. */
 .keyboard-open {
     --safe-bottom:0px;
+}
+
+/* Very little height to work with - typically a phone held sideways with
+   the keyboard open. The class is set by bindEvents() in
+   js/terminal/input.js. The touch buttons get a slimmer strip and the
+   terminal less padding, so the space goes to lines of text. */
+.short-screen {
+    --toolbar-height:34px;
+}
+
+.short-screen #terminal {
+    padding-top:4px;
+    padding-bottom:4px;
 }
 
 html,
@@ -266,6 +284,11 @@ body {
 
     #mobile-toolbar button:active{
         background:rgba(255,255,255,0.2);
+    }
+
+    .short-screen #mobile-toolbar button{
+        font-size:13px;
+        padding:4px 10px;
     }
 
     /* Esc only matters while the full-screen editor is open; Tab-completion

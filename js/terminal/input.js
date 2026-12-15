@@ -130,6 +130,11 @@ Object.assign(TerminalEngine.prototype, {
             // page): the space kept for the iPhone's home indicator isn't
             // needed, since the keyboard covers that edge.
             root.classList.toggle("keyboard-open", window.innerHeight - height > 120);
+            // Very little height - a phone held sideways with the keyboard
+            // open: give the space to text (see .short-screen in
+            // terminal.css). Upright phones with the keyboard open still
+            // have about 290px or more, and keep full-size buttons.
+            root.classList.toggle("short-screen", height < 240);
 
             if (height !== lastViewportHeight) {
                 lastViewportHeight = height;
