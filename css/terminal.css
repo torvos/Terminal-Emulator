@@ -272,7 +272,9 @@ body {
         font-family:inherit;
         font-size:14px;
         line-height:1;
-        padding:8px 12px;
+        /* One height for every button, whatever its label's size */
+        height:36px;
+        padding:0 12px;
         background:rgba(255,255,255,0.08);
         color:var(--foreground);
         border:1px solid var(--foreground);
@@ -288,7 +290,8 @@ body {
 
     .short-screen #mobile-toolbar button{
         font-size:13px;
-        padding:4px 10px;
+        height:26px;
+        padding:0 10px;
     }
 
     /* Esc only matters while the full-screen editor is open; Tab-completion
@@ -300,7 +303,11 @@ body {
         display:none;
     }
 
-    body.editor-mode #mobile-tab-btn{
+    /* Tab and the history arrows are for the shell prompt: not shown in
+       the editor, or while a command is running. */
+    body.editor-mode #mobile-tab-btn,
+    body.editor-mode #mobile-up-btn,
+    body.editor-mode #mobile-down-btn{
         display:none;
     }
 
@@ -311,7 +318,24 @@ body {
         display:none;
     }
 
-    body.command-running #mobile-tab-btn{
+    body.command-running #mobile-tab-btn,
+    body.command-running #mobile-up-btn,
+    body.command-running #mobile-down-btn{
         display:none;
+    }
+
+    /* The arrows are single characters: bigger and bolder than the
+       button labels so they read clearly, in buttons wide enough to hit
+       easily. */
+    #mobile-toolbar #mobile-up-btn,
+    #mobile-toolbar #mobile-down-btn{
+        min-width:44px;
+        font-size:20px;
+        font-weight:bold;
+    }
+
+    .short-screen #mobile-toolbar #mobile-up-btn,
+    .short-screen #mobile-toolbar #mobile-down-btn{
+        font-size:17px;
     }
 }

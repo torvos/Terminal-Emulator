@@ -115,4 +115,19 @@ test("the backslash protection applies even inside single quotes (history expans
     assertIncludes(output, "!!");
 });
 
+describe("up/down through history (keys and the touch-screen arrow buttons)");
+
+test("going down past the newest command and back up gives the newest again", async () => {
+    terminal.history = ["echo one", "echo two", "echo three"];
+    terminal.historyIndex = terminal.history.length;
+    const steps = [];
+    for (const move of ["up", "up", "down", "down", "up"]) {
+        move === "up" ? terminal.historyUp() : terminal.historyDown();
+        steps.push(terminal.currentInput);
+    }
+    assertEqual(steps.join(" | "), "echo three | echo two | echo three |  | echo three");
+    terminal.currentInput = "";
+    terminal.cursorPos = 0;
+});
+
 })();

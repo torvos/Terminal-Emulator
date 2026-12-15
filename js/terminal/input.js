@@ -652,6 +652,28 @@ Object.assign(TerminalEngine.prototype, {
         // On-screen Tab/Esc buttons (touch devices only - see terminal.css).
         // mousedown is prevented so tapping the button doesn't blur/steal
         // focus away from whichever input surface is currently active.
+        // History buttons: the up and down arrow keys an iPhone keyboard
+        // doesn't have - step back and forward through earlier commands.
+        // Shown at the prompt only (see terminal.css), and they do nothing
+        // at the login prompts, where history would be the wrong thing to
+        // type into a user name or password.
+        const historyButtons = {
+            "mobile-up-btn": () => this.historyUp(),
+            "mobile-down-btn": () => this.historyDown()
+        };
+        for (const [id, step] of Object.entries(historyButtons)) {
+            const button = document.getElementById(id);
+            if (!button) continue;
+            // mousedown is cancelled so the tap doesn't take focus (and the
+            // keyboard) away from the input
+            button.addEventListener("mousedown", (e) => e.preventDefault());
+            button.addEventListener("click", () => {
+                if (this.inputMode !== INPUT_NORMAL || this.busy) return;
+                step();
+                this.focusWithoutScrolling(this.hiddenInput);
+            });
+        }
+
         const mobileTabBtn = document.getElementById("mobile-tab-btn");
         if (mobileTabBtn) {
             mobileTabBtn.addEventListener("mousedown", (e) => e.preventDefault());
@@ -936,6 +958,10 @@ Object.assign(TerminalEngine.prototype, {
             this.historyIndex++;
             this.currentInput = this.history[this.historyIndex];
         } else {
+            // Past the newest command: back to an empty line, positioned
+            // just after the end of history - so the next "up" gives the
+            // newest command again, as in bash.
+            this.historyIndex = this.history.length;
             this.currentInput = "";
         }
         this.cursorPos = this.currentInput.length;
