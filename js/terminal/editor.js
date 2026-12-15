@@ -30,7 +30,7 @@ Object.assign(TerminalEngine.prototype, {
         // Wait a frame before focusing/placing the cursor so the textarea
         // is visible and laid out first.
         requestAnimationFrame(() => {
-            this.editorEl.focus();
+            this.focusWithoutScrolling(this.editorEl);
             this.editorEl.setSelectionRange(
                 this.editorEl.value.length,
                 this.editorEl.value.length
@@ -233,7 +233,7 @@ Object.assign(TerminalEngine.prototype, {
         document.getElementById("input-line").style.display = "";
         document.getElementById("output").style.display = "";
         this.inputMode = INPUT_NORMAL;
-        this.hiddenInput.focus();
+        this.focusWithoutScrolling(this.hiddenInput);
         this.renderPrompt();
         // #output was `display: none` while the editor was open, so the
         // #terminal container's scroll position wasn't maintained against

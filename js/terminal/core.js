@@ -365,7 +365,7 @@ class TerminalEngine {
         // returning session where nothing else would otherwise mark
         // fsDirty this turn.
         this.saveSettings({ forceFs: true });
-        this.hiddenInput.focus();
+        this.focusWithoutScrolling(this.hiddenInput);
 
         this._announceHeld = false;
         this.flushAnnouncements();

@@ -66,6 +66,21 @@ Object.assign(TerminalEngine.prototype, {
     },
 
     /**
+     * Moves focus to an input without letting the browser scroll the page
+     * to it. (On a phone that scroll is what pushed the terminal out of
+     * view; the terminal keeps its own prompt in sight instead - see
+     * bindEvents().)
+     * @param {HTMLElement} element
+     */
+    focusWithoutScrolling(element) {
+        try {
+            element.focus({ preventScroll: true });
+        } catch (err) {
+            element.focus(); // a browser too old for the option
+        }
+    },
+
+    /**
      * Whether any text on the page is currently selected (highlighted)
      * with the mouse or keyboard. Used to tell "click to focus" from
      * "finished selecting", and Ctrl+C "copy" from Ctrl+C "interrupt".
@@ -87,67 +102,157 @@ Object.assign(TerminalEngine.prototype, {
      */
     bindEvents() {
 
-        // Keeps a CSS variable in sync with the visual viewport height so
-        // layout can react correctly when mobile on-screen keyboards appear.
-        function updateVisualViewportHeight() {
-            if (window.visualViewport) {
-                const layoutHeight = window.visualViewport.height;
-                document.documentElement.style.setProperty('--visual-vh', `${layoutHeight}px`);
+        // ---- Fitting the terminal into the visible part of the screen ----
+        //
+        // On a phone the on-screen keyboard covers the bottom of the page.
+        // iPhone Safari (and Chrome on Android, by default) don't shrink
+        // the page for it: they shrink only the "visual viewport" - the
+        // part you can see - and may scroll the page to keep the focused
+        // field in view, which pushed the whole terminal up out of sight.
+        //
+        // So the terminal is sized and placed from the visual viewport
+        // itself: --vv-top and --vv-height (used in terminal.css) are the
+        // visible area's position and height, kept up to date as the
+        // keyboard opens, closes or the screen turns. The terminal then
+        // always fills exactly the space above the keyboard, with the
+        // prompt and the touch buttons just above it.
+        let viewportFrame = null;
+        let lastViewportHeight = null;
+        const updateViewport = () => {
+            viewportFrame = null;
+            const viewport = window.visualViewport;
+            const height = viewport ? viewport.height : window.innerHeight;
+            const top = viewport ? viewport.offsetTop : 0;
+            const root = document.documentElement;
+            root.style.setProperty("--vv-height", `${height}px`);
+            root.style.setProperty("--vv-top", `${top}px`);
+            // Keyboard open (the visible area is much shorter than the
+            // page): the space kept for the iPhone's home indicator isn't
+            // needed, since the keyboard covers that edge.
+            root.classList.toggle("keyboard-open", window.innerHeight - height > 120);
+
+            if (height !== lastViewportHeight) {
+                lastViewportHeight = height;
+                this.pager.pageSize = this.getPageSize();
+                // Typing: keep the prompt in view above the keyboard.
+                if (document.activeElement === this.hiddenInput) {
+                    this.scrollToBottom();
+                }
             }
-        }
-
+        };
+        const scheduleViewportUpdate = () => {
+            if (viewportFrame === null) {
+                viewportFrame = requestAnimationFrame(updateViewport);
+            }
+        };
         if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', updateVisualViewportHeight);
-            window.visualViewport.addEventListener('scroll', updateVisualViewportHeight);
+            window.visualViewport.addEventListener("resize", scheduleViewportUpdate);
+            window.visualViewport.addEventListener("scroll", scheduleViewportUpdate);
         }
-
-        window.addEventListener('DOMContentLoaded', updateVisualViewportHeight);
-
-        // Recompute how many lines fit on screen (for the pager) on window resize
-        window.addEventListener("resize", () => {
-            this.pager.pageSize = this.getPageSize();
+        window.addEventListener("resize", scheduleViewportUpdate);
+        window.addEventListener("orientationchange", scheduleViewportUpdate);
+        document.addEventListener("focusin", scheduleViewportUpdate);
+        document.addEventListener("focusout", scheduleViewportUpdate);
+        if (typeof requestAnimationFrame === "function") {
+            scheduleViewportUpdate();
+        }
+        // The page itself never scrolls (see terminal.css); if a browser
+        // scrolls it anyway to show the focused field, put it back.
+        window.addEventListener("scroll", () => {
+            if (window.scrollX !== 0 || window.scrollY !== 0) {
+                window.scrollTo(0, 0);
+            }
         });
 
-        // Clicking anywhere in the page should refocus whichever input
-        // surface is currently active (the hidden text input for normal
-        // shell use, or the editor textarea when the full-screen editor is
-        // open). A single document-level listener covers clicks inside
-        // #output too, since it bubbles up from there - no separate
-        // listener needed on #output itself.
+        // ---- Focus: where typing goes ----
         //
-        // The one exception is when the click is the end of a text
-        // selection (a drag, or a double-click on a word): focusing an
-        // input clears the page's selection, which would make it
-        // impossible to select and copy anything from the output. The
-        // input is left unfocused in that case; the document-level
-        // keydown listener further down brings focus back as soon as a
-        // key is pressed.
+        // Clicking anywhere in the page refocuses whichever input surface
+        // is active (the hidden text input for normal shell use, or the
+        // editor textarea when the full-screen editor is open).
+        //
+        // Exceptions:
+        //   - the end of a text selection (a drag, or a double-click on a
+        //     word): focusing an input clears the selection, which would
+        //     make it impossible to copy anything from the output. The
+        //     document-level keydown listener further down brings focus
+        //     back as soon as a key is pressed.
+        //   - on a touch screen, focusing opens the on-screen keyboard, so
+        //     it only happens on a deliberate TAP: not when a finger
+        //     scrolls the output to read it, not on a long press (that is
+        //     how text is selected on a phone), and not on a link or a
+        //     button, which do their own thing.
         const focusActiveInput = () => {
             if (this.inputMode === INPUT_EDITOR) {
-                this.editorEl.focus();
+                this.focusWithoutScrolling(this.editorEl);
             } else {
-                this.hiddenInput.focus();
+                this.focusWithoutScrolling(this.hiddenInput);
             }
         };
 
+        let lastPointerType = "mouse";
+
+        // Mouse: focus on press (and again on click, below), as always.
+        document.addEventListener("pointerdown", (e) => {
+            lastPointerType = e.pointerType || "mouse";
+            if (lastPointerType === "mouse") {
+                focusActiveInput();
+            }
+        });
+
         document.addEventListener("click", () => {
-            if (this.hasTextSelection()) {
+            // Touch taps are handled below; this is for mouse clicks.
+            if (lastPointerType !== "mouse" || this.hasTextSelection()) {
                 return;
             }
             focusActiveInput();
         });
 
-        document.addEventListener("pointerdown", () => {
-            focusActiveInput();
-        });
+        // Touch: a tap is a touch that ends quickly, where it started.
+        // Anything that moves (a scroll) or lasts (a long press, which is
+        // how a phone selects text) is left to the browser.
+        //
+        // The focus happens inside touchend itself, because iPhone only
+        // opens the keyboard when focus moves during the touch event. And
+        // the tap's default action is cancelled there, because otherwise
+        // the browser goes on to handle the tap as a click on the page,
+        // which moves focus away again and closes the keyboard. Links,
+        // buttons and the editor's text area keep their normal behaviour:
+        // they are never cancelled.
+        let touchStart = null;
+        document.addEventListener("touchstart", (e) => {
+            if (e.touches.length !== 1) {
+                touchStart = null; // two fingers: a pinch, not a tap
+                return;
+            }
+            const t = e.touches[0];
+            touchStart = { x: t.clientX, y: t.clientY, time: Date.now(), moved: false };
+        }, { passive: true });
 
-        // On mobile, when the on-screen keyboard opens/closes the visual
-        // viewport resizes; keep the page scrolled to the bottom so input stays visible.
-        if (window.visualViewport) {
-            visualViewport.addEventListener("resize", () => {
-                window.scrollTo(0, document.body.scrollHeight);
-            });
-        }
+        document.addEventListener("touchmove", (e) => {
+            if (!touchStart || e.touches.length !== 1) return;
+            const t = e.touches[0];
+            if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > 10) {
+                touchStart.moved = true;
+            }
+        }, { passive: true });
+
+        document.addEventListener("touchend", (e) => {
+            const start = touchStart;
+            touchStart = null;
+            if (!start || start.moved || Date.now() - start.time > 600) {
+                return; // a scroll or a long press, not a tap
+            }
+            const target = e.target;
+            if (target && typeof target.closest === "function" &&
+                target.closest("a, button, input, textarea, select")) {
+                return;
+            }
+            if (this.hasTextSelection()) {
+                return;
+            }
+            e.preventDefault();
+            focusActiveInput();
+        }, { passive: false });
 
         // Keydown handler used while the full-screen editor is active
         // (wired up separately in editor.js when the editor opens).
@@ -467,7 +572,7 @@ Object.assign(TerminalEngine.prototype, {
             if (e.key === "Tab") {
                 e.preventDefault();
                 if (this.inputMode === INPUT_EDITOR && e.target !== this.editorEl) {
-                    this.editorEl.focus();
+                    this.focusWithoutScrolling(this.editorEl);
                     return;
                 }
             }
@@ -484,7 +589,7 @@ Object.assign(TerminalEngine.prototype, {
                 ["c", "a", "insert"].includes(e.key.toLowerCase())) {
                 return;
             }
-            this.hiddenInput.focus();
+            this.focusWithoutScrolling(this.hiddenInput);
             this.handleKeyDown(e);
         });
 
@@ -550,7 +655,7 @@ Object.assign(TerminalEngine.prototype, {
                 this.autocomplete();
                 this.syncHiddenInput();
                 this.renderInput();
-                this.hiddenInput.focus();
+                this.focusWithoutScrolling(this.hiddenInput);
             });
         }
 
@@ -562,7 +667,7 @@ Object.assign(TerminalEngine.prototype, {
             mobileStopBtn.addEventListener("mousedown", (e) => e.preventDefault());
             mobileStopBtn.addEventListener("click", () => {
                 this.requestInterrupt();
-                this.hiddenInput.focus();
+                this.focusWithoutScrolling(this.hiddenInput);
             });
         }
 
@@ -770,7 +875,7 @@ Object.assign(TerminalEngine.prototype, {
                     }
                 }
 
-                this.hiddenInput.focus();
+                this.focusWithoutScrolling(this.hiddenInput);
                 this.currentInput = "";
                 this.renderInput();
                 break;

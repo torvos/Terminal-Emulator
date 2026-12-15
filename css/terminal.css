@@ -19,6 +19,17 @@
     /* Height of the strip kept free at the bottom of the screen for the
        touch buttons (see #mobile-toolbar). Only applied on touch devices. */
     --toolbar-height:52px;
+    /* Space kept for the iPhone's home indicator below the touch buttons -
+       not needed while the keyboard is open, since it covers that edge. */
+    --safe-bottom:env(safe-area-inset-bottom, 0px);
+}
+
+/* The visible part of the screen: --vv-top and --vv-height are set from
+   the browser's "visual viewport" by bindEvents() in js/terminal/input.js,
+   and change when the on-screen keyboard opens or closes. Everything that
+   has to stay in sight is placed within them. */
+.keyboard-open {
+    --safe-bottom:0px;
 }
 
 html,
@@ -26,9 +37,12 @@ body {
     margin: 0;
     padding: 0;
     width: 100%;
-    min-height: 100dvh; 
-    min-height: var(--visual-vh, 100dvh); 
     height: 100%;
+    /* The page itself never scrolls - only the terminal's output does.
+       Otherwise a phone scrolls the whole page when the keyboard opens,
+       taking the terminal out of view. */
+    overflow: hidden;
+    overscroll-behavior: none;
     font-family: monospace;
     font-size: var(--terminal-font-size);
     line-height: 1.2;
@@ -77,13 +91,20 @@ body {
 
 #terminal-container {
     position: fixed;
-    inset: 0;
+    left: 0;
+    right: 0;
+    /* Exactly the visible area (see --vv-top / --vv-height above); the
+       whole screen until the script has measured it. */
+    top: var(--vv-top, 0px);
+    height: var(--vv-height, 100%);
     background: var(--terminal);
 }
 
 #terminal{
     height: 100%;
     overflow-y: auto;
+    /* Scrolling the output never turns into scrolling the page */
+    overscroll-behavior: contain;
     padding: 10px;
     box-sizing: border-box;
 }
@@ -157,10 +178,22 @@ body {
     background:var(--cursor);
 }
 
+/* The invisible field that actually receives typing. It sits at the very
+   top of the visible area - a spot that is always in view - because a
+   phone scrolls the page to bring the focused field into sight, and
+   parked anywhere else (it used to be far off to the left) that scroll
+   moved the terminal. It is fully transparent and ignores taps. */
 #hidden-input{
-    position:absolute;
-    left:-9999px;
+    position:fixed;
+    top:var(--vv-top, 0px);
+    left:0;
+    width:1px;
+    height:1px;
+    padding:0;
+    border:0;
     opacity:0;
+    caret-color:transparent;
+    pointer-events:none;
     /* iOS Safari auto-zooms the page when a focused input's computed
        font-size is under 16px. This input is invisible, so forcing the
        size here has no visual effect but stops the zoom-on-focus jump. */
@@ -196,9 +229,11 @@ body {
        screen, leaving a strip the buttons sit in - so they never cover
        the last lines of output or what is being typed. */
     #terminal-container{
-        bottom:calc(var(--toolbar-height) + env(safe-area-inset-bottom, 0px));
+        height:calc(var(--vv-height, 100%) - var(--toolbar-height) - var(--safe-bottom));
     }
 
+    /* The buttons sit directly under the terminal, at the bottom of the
+       visible area - so with the keyboard open they are just above it. */
     #mobile-toolbar{
         display:flex;
         align-items:center;
@@ -207,9 +242,9 @@ body {
         position:fixed;
         left:0;
         right:0;
-        bottom:0;
-        height:calc(var(--toolbar-height) + env(safe-area-inset-bottom, 0px));
-        padding:0 10px env(safe-area-inset-bottom, 0px);
+        top:calc(var(--vv-top, 0px) + var(--vv-height, 100%) - var(--toolbar-height) - var(--safe-bottom));
+        height:calc(var(--toolbar-height) + var(--safe-bottom));
+        padding:0 10px var(--safe-bottom);
         background:var(--background);
         border-top:1px solid #222;
         z-index:10;

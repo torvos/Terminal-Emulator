@@ -30,7 +30,11 @@
         as a real HTTP header, which GitHub Pages doesn't let you set).
     -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- interactive-widget=resizes-content: on Android, the on-screen keyboard
+         shrinks the page instead of covering it (iPhone ignores this; the
+         terminal follows the visible area there instead - see bindEvents()
+         in js/terminal/input.js). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title>Torvos.ca</title>
     <meta name="description" content="Torvos Personal Infrastructure - an interactive terminal with my resume, background in cloud architecture and cybersecurity, and contact details.">
 
